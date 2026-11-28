@@ -10,7 +10,10 @@ gradle = root / "android/app/build.gradle.kts"
 if not manifest.is_file() or not gradle.is_file():
     raise SystemExit("Missing AndroidManifest.xml or app/build.gradle.kts")
 
-ANDROID = "{http://schemas.android.com/apk/res/android}"
+ANDROID_URI = "http://schemas.android.com/apk/res/android"
+ANDROID = "{" + ANDROID_URI + "}"
+# Keep the canonical Android namespace prefix when ElementTree serializes the manifest.
+ET.register_namespace("android", ANDROID_URI)
 tree = ET.parse(manifest)
 app = tree.getroot().find("application")
 if app is None:
@@ -41,7 +44,23 @@ if not any("android.intent.action.MAIN" in a and "android.intent.category.LAUNCH
 if any("android.intent.action.MAIN" in a and "android.intent.category.HOME" in c for a, c in remaining):
     raise SystemExit("MainActivity still declares HOME")
 
-tree.write(manifest, encoding="utf-8", xml_declaration=True)
+# Serialize to a temporary file, then validate the exact bytes before replacing the source.
+tmp_manifest = manifest.with_suffix(".xml.tmp")
+tree.write(tmp_manifest, encoding="utf-8", xml_declaration=True)
+serialized = tmp_manifest.read_text(encoding="utf-8")
+if 'xmlns:android="' + ANDROID_URI + '"' not in serialized:
+    tmp_manifest.unlink(missing_ok=True)
+    raise SystemExit("Serialized manifest is missing the android namespace declaration")
+try:
+    ET.parse(tmp_manifest)
+except ET.ParseError as exc:
+    tmp_manifest.unlink(missing_ok=True)
+    raise SystemExit(f"Serialized manifest is not well-formed XML: {exc}")
+check_root = ET.parse(tmp_manifest).getroot()
+if check_root.tag != "manifest" or not any(k.startswith(ANDROID) for k in check_root.attrib):
+    tmp_manifest.unlink(missing_ok=True)
+    raise SystemExit("Serialized manifest lost its Android namespace attributes")
+tmp_manifest.replace(manifest)
 
 build = gradle.read_text(encoding="utf-8")
 if 'versionName = "1.3.6"' not in build or "versionCode = 37" not in build:
@@ -50,6 +69,7 @@ build = build.replace("versionCode = 37", "versionCode = 38", 1)
 build = build.replace('versionName = "1.3.6"', 'versionName = "1.3.7"', 1)
 gradle.write_text(build, encoding="utf-8")
 
+print("PASS: Android namespace declaration preserved and XML round-trip validated")
 print("PASS: removed only MainActivity MAIN+HOME intent-filter")
 print("PASS: preserved MainActivity MAIN+LAUNCHER intent-filter")
 print("PASS: versionName=1.3.7, versionCode=38")
