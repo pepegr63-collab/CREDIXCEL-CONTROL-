@@ -57,7 +57,11 @@ except ET.ParseError as exc:
     tmp_manifest.unlink(missing_ok=True)
     raise SystemExit(f"Serialized manifest is not well-formed XML: {exc}")
 check_root = ET.parse(tmp_manifest).getroot()
-if check_root.tag != "manifest" or not any(k.startswith(ANDROID) for k in check_root.attrib):
+if check_root.tag != "manifest" or not any(
+    k.startswith(ANDROID)
+    for element in check_root.iter()
+    for k in element.attrib
+):
     tmp_manifest.unlink(missing_ok=True)
     raise SystemExit("Serialized manifest lost its Android namespace attributes")
 tmp_manifest.replace(manifest)
