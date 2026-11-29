@@ -54,8 +54,8 @@ checks = {
         and "startActivity(explicitHome)" in activity
         and "finish()" in activity
     ),
-    "release versionCode 38": "versionCode = 38" in gradle_lines,
-    "release versionName 1.3.7": 'versionName = "1.3.7"' in gradle_lines,
+    "release versionCode 39": "versionCode = 39" in gradle_lines,
+    "release versionName 1.3.8": 'versionName = "1.3.8"' in gradle_lines,
 }
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():
