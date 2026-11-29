@@ -30,6 +30,7 @@ on:
       - 'scripts/fixed16-remove-home-intent.py'
       - 'scripts/fixed17-boot-lock-recovery.py'
       - 'scripts/fixed18-offline-home-recovery.py'
+      - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
   contents: read
