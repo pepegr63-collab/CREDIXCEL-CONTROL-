@@ -13,15 +13,23 @@ s=device.read_text(encoding="utf-8")
 start=s.index("    fun configureKiosk(context: Context): Boolean {")
 end=s.index("\n    /** Remove only the kiosk HOME preference",start)
 replacement=r'''    fun isManagedHomePreferred(context: Context): Boolean {
-        val candidates = mutableListOf<android.content.pm.ResolveInfo>()
-        val preferred = context.packageManager.getHomeActivities(candidates)
+        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            addCategory(Intent.CATEGORY_DEFAULT)
+        }
+        val resolved = context.packageManager.resolveActivity(
+            homeIntent,
+            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
+        )
+        val actual = resolved?.activityInfo?.let { info ->
+            ComponentName(info.packageName, info.name)
+        }
         val expected = ComponentName(context, context.packageName + ".ManagedHomeAlias")
         android.util.Log.i(
             "CredixcelKiosk",
-            "HOME preferred=$preferred expected=$expected candidates=" +
-                candidates.joinToString { it.activityInfo?.let { info -> info.packageName + "/" + info.name } ?: "unknown" }
+            "HOME resolved=$actual expected=$expected"
         )
-        return preferred == expected
+        return actual == expected
     }
 
     /** Configure kiosk and verify Android reports our alias as the persistent HOME. */
