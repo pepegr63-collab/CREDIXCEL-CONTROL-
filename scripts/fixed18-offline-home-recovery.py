@@ -36,8 +36,8 @@ needle='''            manager.setLockTaskPackages(admin(context), arrayOf(contex
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)'''
 repl='''            manager.setLockTaskPackages(admin(context), arrayOf(context.packageName))
             val managedHome = ComponentName(context, context.packageName + ".ManagedHomeAlias")
-            manager.setApplicationEnabledSetting(
-                managedHome.packageName + "/" + managedHome.className,
+            context.packageManager.setComponentEnabledSetting(
+                managedHome,
                 android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                 android.content.pm.PackageManager.DONT_KILL_APP
             )
@@ -52,8 +52,8 @@ needle2='''            manager.clearPackagePersistentPreferredActivities(admin(c
             manager.setLockTaskPackages(admin(context), emptyArray<String>())'''
 repl2='''            manager.clearPackagePersistentPreferredActivities(admin(context), context.packageName)
             val managedHome = ComponentName(context, context.packageName + ".ManagedHomeAlias")
-            manager.setApplicationEnabledSetting(
-                managedHome.packageName + "/" + managedHome.className,
+            context.packageManager.setComponentEnabledSetting(
+                managedHome,
                 android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                 android.content.pm.PackageManager.DONT_KILL_APP
             )
