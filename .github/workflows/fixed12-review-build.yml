@@ -15,6 +15,7 @@ on:
       - fix/1.3.6-verified-unlock-home
       - fix/1.3.7-remove-home-intent
       - fix/1.3.8-boot-lock-recovery
+      - fix/1.3.9-offline-boot-recovery
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -28,6 +29,7 @@ on:
       - 'scripts/fixed15-verified-unlock-home.py'
       - 'scripts/fixed16-remove-home-intent.py'
       - 'scripts/fixed17-boot-lock-recovery.py'
+      - 'scripts/fixed18-offline-home-recovery.py'
 
 permissions:
   contents: read
@@ -330,6 +332,12 @@ jobs:
           set -euo pipefail
           python3 scripts/fixed17-boot-lock-recovery.py "$PROJECT_DIR"
 
+      - name: Configure offline HOME boot recovery (1.3.9)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed18-offline-home-recovery.py "$PROJECT_DIR"
+
       - name: Verify authenticated recovery UNLOCK path
         shell: bash
         run: |
@@ -382,13 +390,13 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='39' versionName='1\\.3\\.8'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='40' versionName='1\\.3\\.9'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.3.8
+          name: CREDIXCEL-Control-1.3.9
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 # Trigger build for background lock review
