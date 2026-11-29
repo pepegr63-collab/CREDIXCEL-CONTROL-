@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static safety gate for CREDIXCEL authenticated recovery UNLOCK, release 1.3.9."""
+"""Static safety gate for CREDIXCEL authenticated recovery UNLOCK, release 1.4.0."""
 from pathlib import Path
 import sys
 
@@ -14,7 +14,14 @@ release_start = activity.index("private suspend fun releaseKiosk()")
 release_end = activity.index("\n    @Composable", release_start)
 release_body = activity[release_start:release_end]
 
+boot = (base / "java/com/credixcel/control/boot/CredixcelBootReceiver.kt").read_text()
 checks = {
+    "managed HOME queried": "getHomeActivities(candidates)" in device and "return preferred == expected" in device,
+    "HOME diagnostics": "HOME preferred=$preferred expected=$expected candidates=" in device,
+    "configureKiosk exceptions logged": "configureKiosk SecurityException" in device,
+    "boot work asynchronous on IO": "Dispatchers.IO" in boot and "goAsync()" in boot,
+    "boot HOME result logged": "managedHomePreferred=$homePreferred" in boot,
+    "async receiver always finished": "pending.finish()" in boot,
     "authenticated command claim endpoint": '/api/device/commands/claim' in api,
     "authenticated command ACK endpoint": '/api/device/commands/ack' in api,
     "FCM stores the pending authenticated command": 'savePendingCommand(commandId, claimed.action)' in service,
@@ -54,8 +61,8 @@ checks = {
         and "startActivity(explicitHome)" in activity
         and "finish()" in activity
     ),
-    "release versionCode 40": "versionCode = 40" in gradle_lines,
-    "release versionName 1.3.9": 'versionName = "1.3.9"' in gradle_lines,
+    "release versionCode 40": "versionCode = 41" in gradle_lines,
+    "release versionName 1.3.9": 'versionName = "1.4.0"' in gradle_lines,
 }
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():
