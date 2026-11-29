@@ -14,6 +14,7 @@ on:
       - fix/1.3.5-explicit-system-home
       - fix/1.3.6-verified-unlock-home
       - fix/1.3.7-remove-home-intent
+      - fix/1.3.8-boot-lock-recovery
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -26,6 +27,7 @@ on:
       - 'scripts/fixed14-restore-system-home.py'
       - 'scripts/fixed15-verified-unlock-home.py'
       - 'scripts/fixed16-remove-home-intent.py'
+      - 'scripts/fixed17-boot-lock-recovery.py'
 
 permissions:
   contents: read
@@ -322,6 +324,12 @@ jobs:
           set -euo pipefail
           python3 scripts/fixed16-remove-home-intent.py "$PROJECT_DIR"
 
+      - name: Add authenticated BOOT_COMPLETED lock recovery (1.3.8)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed17-boot-lock-recovery.py "$PROJECT_DIR"
+
       - name: Verify authenticated recovery UNLOCK path
         shell: bash
         run: |
@@ -380,7 +388,7 @@ jobs:
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.3.7
+          name: CREDIXCEL-Control-1.3.8
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 # Trigger build for background lock review
