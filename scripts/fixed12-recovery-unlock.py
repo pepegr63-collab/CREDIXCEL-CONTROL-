@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static safety gate for CREDIXCEL authenticated recovery UNLOCK, release 1.3.7."""
+"""Static safety gate for CREDIXCEL authenticated recovery UNLOCK, release 1.3.9."""
 from pathlib import Path
 import sys
 
@@ -54,8 +54,8 @@ checks = {
         and "startActivity(explicitHome)" in activity
         and "finish()" in activity
     ),
-    "release versionCode 39": "versionCode = 39" in gradle_lines,
-    "release versionName 1.3.8": 'versionName = "1.3.8"' in gradle_lines,
+    "release versionCode 40": "versionCode = 40" in gradle_lines,
+    "release versionName 1.3.9": 'versionName = "1.3.9"' in gradle_lines,
 }
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():
