@@ -15,9 +15,22 @@ release_end = activity.index("\n    @Composable", release_start)
 release_body = activity[release_start:release_end]
 
 boot = (base / "java/com/credixcel/control/boot/CredixcelBootReceiver.kt").read_text()
+configure_start = device.index("fun configureKiosk(context: Context): Boolean {")
+configure_end = device.index("\n    /** Remove only the kiosk HOME preference", configure_start)
+configure_body = device[configure_start:configure_end]
 checks = {
     "managed HOME queried": "resolveActivity(" in device and "return actual == expected" in device,
     "HOME diagnostics": "HOME resolved=$actual expected=$expected" in device,
+    "Lock Task allowlist is independent from HOME resolver": (
+        "manager.addPersistentPreferredActivity(admin(context), homeFilter, managedHome)" in configure_body
+        and "val homeSelected = isManagedHomePreferred(context)" in configure_body
+        and "return permitted" in configure_body
+        and "permitted && homeSelected" not in configure_body
+    ),
+    "boot event and persisted protection are logged": (
+        "BOOT_COMPLETED received; scheduling recovery check" in boot
+        and "Boot persisted protectionActive=" in boot
+    ),
     "configureKiosk exceptions logged": "configureKiosk SecurityException" in device,
     "boot work asynchronous on IO": "Dispatchers.IO" in boot and "goAsync()" in boot,
     "boot HOME result logged": "managedHomePreferred=$homePreferred" in boot,
@@ -61,8 +74,8 @@ checks = {
         and "startActivity(explicitHome)" in activity
         and "finish()" in activity
     ),
-    "release versionCode 40": "versionCode = 41" in gradle_lines,
-    "release versionName 1.3.9": 'versionName = "1.4.0"' in gradle_lines,
+    "release versionCode 42": "versionCode = 42" in gradle_lines,
+    "release versionName 1.4.1": 'versionName = "1.4.1"' in gradle_lines,
 }
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():
