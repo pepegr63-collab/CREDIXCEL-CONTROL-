@@ -45,7 +45,7 @@ checks = {
     "Lock Task allowlist is independent from HOME resolver": (
         "manager.addPersistentPreferredActivity(admin(context), homeFilter, managedHome)" in configure_body
         and "val homeSelected = isManagedHomePreferred(context)" in configure_body
-        and "return permitted" in configure_body
+        and "\n            permitted\n" in configure_body
         and "permitted && homeSelected" not in configure_body
     ),
     "boot event and persisted protection are logged": (
