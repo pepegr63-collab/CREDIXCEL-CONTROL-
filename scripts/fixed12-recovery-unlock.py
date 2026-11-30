@@ -16,8 +16,8 @@ release_body = activity[release_start:release_end]
 
 boot = (base / "java/com/credixcel/control/boot/CredixcelBootReceiver.kt").read_text()
 checks = {
-    "managed HOME queried": "getHomeActivities(candidates)" in device and "return preferred == expected" in device,
-    "HOME diagnostics": "HOME preferred=$preferred expected=$expected candidates=" in device,
+    "managed HOME queried": "resolveActivity(" in device and "return actual == expected" in device,
+    "HOME diagnostics": "HOME resolved=$actual expected=$expected" in device,
     "configureKiosk exceptions logged": "configureKiosk SecurityException" in device,
     "boot work asynchronous on IO": "Dispatchers.IO" in boot and "goAsync()" in boot,
     "boot HOME result logged": "managedHomePreferred=$homePreferred" in boot,
