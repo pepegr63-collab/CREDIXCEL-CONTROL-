@@ -15,12 +15,33 @@ release_end = activity.index("\n    @Composable", release_start)
 release_body = activity[release_start:release_end]
 
 boot = (base / "java/com/credixcel/control/boot/CredixcelBootReceiver.kt").read_text()
+manifest = (base / "AndroidManifest.xml").read_text()
+policy_receiver = (base / "java/com/credixcel/control/device/CredixcelPolicyUpdateReceiver.kt").read_text()
+configure_start = device.index("fun configureKiosk(context: Context): Boolean {")
+configure_end = device.index("\n    /** Remove only the kiosk HOME preference", configure_start)
+configure_body = device[configure_start:configure_end]
 configure_start = device.index("fun configureKiosk(context: Context): Boolean {")
 configure_end = device.index("\n    /** Remove only the kiosk HOME preference", configure_start)
 configure_body = device[configure_start:configure_end]
 checks = {
     "managed HOME queried": "resolveActivity(" in device and "return actual == expected" in device,
     "HOME diagnostics": "HOME resolved=$actual expected=$expected" in device,
+    "Lock Task allowlist independent of HOME resolver": (
+        "manager.addPersistentPreferredActivity(admin(context), homeFilter, managedHome)" in configure_body
+        and "val homeSelected = isManagedHomePreferred(context)" in configure_body
+        and "permitted" in configure_body
+        and "permitted && homeSelected" not in configure_body
+    ),
+    "Android 14+ persistent HOME policy callback": (
+        "class CredixcelPolicyUpdateReceiver : PolicyUpdateReceiver()" in policy_receiver
+        and "DevicePolicyIdentifiers.PERSISTENT_PREFERRED_ACTIVITY_POLICY" in policy_receiver
+        and "android.app.admin.action.DEVICE_POLICY_SET_RESULT" in manifest
+        and "android.permission.BIND_DEVICE_ADMIN" in manifest
+    ),
+    "boot event and persisted protection logged": (
+        "BOOT_COMPLETED received; scheduling recovery check" in boot
+        and "Boot persisted protectionActive=" in boot
+    ),
     "Lock Task allowlist is independent from HOME resolver": (
         "manager.addPersistentPreferredActivity(admin(context), homeFilter, managedHome)" in configure_body
         and "val homeSelected = isManagedHomePreferred(context)" in configure_body
