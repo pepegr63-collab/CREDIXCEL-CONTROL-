@@ -9,6 +9,10 @@ on:
       - ".github/workflows/adb-enroller-build.yml"
   workflow_dispatch:
 
+concurrency:
+  group: adb-enroller-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
