@@ -1,14 +1,13 @@
 package com.credixcel.adbenroller;
 
 import android.app.Application;
-import android.os.Build;
-import org.lsposed.hiddenapibypass.HiddenApiBypass;
 
+/**
+ * The ADB client uses the bundled Conscrypt provider. No hidden-API
+ * exemptions are required or enabled by this application.
+ */
 public class EnrollerApplication extends Application {
     @Override public void onCreate() {
         super.onCreate();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            HiddenApiBypass.addHiddenApiExemptions("L");
-        }
     }
 }
