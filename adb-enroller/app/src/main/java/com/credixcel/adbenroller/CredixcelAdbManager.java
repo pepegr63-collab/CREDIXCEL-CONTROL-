@@ -2,24 +2,27 @@ package com.credixcel.adbenroller;
 
 import android.content.Context;
 import android.os.Build;
-import android.sun.misc.BASE64Encoder;
-import android.sun.security.provider.X509Factory;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.sun.security.x509.*;
 
 import androidx.annotation.NonNull;
 
 import java.io.*;
-import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
 import java.security.*;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Date;
-import java.util.Random;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
 
 import io.github.muntashirakon.adb.AbsAdbConnectionManager;
 
 public final class CredixcelAdbManager extends AbsAdbConnectionManager {
+    private static final String KEY_ALIAS = "credixcel-adb-identity-aes";
     private static CredixcelAdbManager instance;
     private final PrivateKey privateKey;
     private final Certificate certificate;
@@ -68,22 +71,65 @@ public final class CredixcelAdbManager extends AbsAdbConnectionManager {
         return result;
     }
 
+    private static SecretKey getStorageKey() throws Exception {
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        java.security.Key existing = store.getKey(KEY_ALIAS, null);
+        if (existing instanceof SecretKey) return (SecretKey) existing;
+        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        generator.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build());
+        return generator.generateKey();
+    }
+
+    private static byte[] encrypt(byte[] plain) throws Exception {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, getStorageKey());
+        byte[] iv = cipher.getIV();
+        byte[] encrypted = cipher.doFinal(plain);
+        return ByteBuffer.allocate(4 + iv.length + encrypted.length)
+                .putInt(iv.length).put(iv).put(encrypted).array();
+    }
+
+    private static byte[] decrypt(byte[] stored) throws Exception {
+        ByteBuffer input = ByteBuffer.wrap(stored);
+        int ivLength = input.getInt();
+        if (ivLength < 12 || ivLength > 16 || input.remaining() <= ivLength) {
+            throw new GeneralSecurityException("Invalid encrypted ADB key file");
+        }
+        byte[] iv = new byte[ivLength];
+        input.get(iv);
+        byte[] encrypted = new byte[input.remaining()];
+        input.get(encrypted);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, getStorageKey(), new javax.crypto.spec.GCMParameterSpec(128, iv));
+        return cipher.doFinal(encrypted);
+    }
+
     private static PrivateKey loadPrivateKey(Context context) throws Exception {
-        File file = new File(context.getFilesDir(), "adb-private.pk8");
+        File file = new File(context.getFilesDir(), "adb-private.pk8.enc");
         if (!file.exists()) return null;
-        byte[] bytes = readAll(new FileInputStream(file));
-        return KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(bytes));
+        byte[] bytes;
+        try (InputStream in = new FileInputStream(file)) { bytes = readAll(in); }
+        return KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(decrypt(bytes)));
     }
 
     private static Certificate loadCertificate(Context context) throws Exception {
         File file = new File(context.getFilesDir(), "adb-cert.der");
         if (!file.exists()) return null;
-        return CertificateFactory.getInstance("X.509").generateCertificate(new FileInputStream(file));
+        try (InputStream in = new FileInputStream(file)) {
+            return CertificateFactory.getInstance("X.509").generateCertificate(in);
+        }
     }
 
     private static void savePrivateKey(Context context, PrivateKey key) throws Exception {
-        try (FileOutputStream out = new FileOutputStream(new File(context.getFilesDir(), "adb-private.pk8"))) {
-            out.write(key.getEncoded());
+        byte[] encrypted = encrypt(key.getEncoded());
+        try (FileOutputStream out = new FileOutputStream(new File(context.getFilesDir(), "adb-private.pk8.enc"))) {
+            out.write(encrypted);
         }
     }
 
