@@ -145,6 +145,108 @@ public class MainActivity extends Activity {
 
     private String value(EditText e) { return e.getText().toString().trim(); }
 
+
+    private void discoverDevices() {
+        if (scanning) return;
+        if (nsd == null) {
+            discoveryStatus.setText("mDNS no disponible. Introduce IP y puertos manualmente.");
+            return;
+        }
+        discoveredPairPorts.clear();
+        discoveredConnectPorts.clear();
+        discoveredNames.clear();
+        scanning = true;
+        discoveryStatus.setText("Buscando equipos ADB en la Wi-Fi (12 segundos)...");
+        try {
+            WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wifi != null) {
+                multicastLock = wifi.createMulticastLock("credixcel-adb-discovery");
+                multicastLock.setReferenceCounted(false);
+                multicastLock.acquire();
+            }
+            startDiscovery("_adb-tls-pairing._tcp.", true);
+            startDiscovery("_adb-tls-connect._tcp.", false);
+            mainHandler.postDelayed(this::finishDiscovery, 12000);
+        } catch (Exception e) {
+            finishDiscovery();
+            discoveryStatus.setText("No se pudo iniciar la búsqueda: " + describeException(e));
+        }
+    }
+
+    private void startDiscovery(String serviceType, boolean pairing) {
+        NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
+            @Override public void onDiscoveryStarted(String type) {}
+            @Override public void onServiceFound(NsdServiceInfo service) {
+                if (!serviceType.equals(service.getServiceType())) return;
+                try {
+                    nsd.resolveService(service, new NsdManager.ResolveListener() {
+                        @Override public void onResolveFailed(NsdServiceInfo info, int errorCode) {}
+                        @Override public void onServiceResolved(NsdServiceInfo info) {
+                            InetAddress address = info.getHost();
+                            if (address == null) return;
+                            String ip = address.getHostAddress();
+                            synchronized (discoveredPairPorts) {
+                                if (pairing) discoveredPairPorts.put(ip, info.getPort());
+                                else discoveredConnectPorts.put(ip, info.getPort());
+                                discoveredNames.put(ip, info.getServiceName());
+                            }
+                        }
+                    });
+                } catch (Exception ignored) {}
+            }
+            @Override public void onServiceLost(NsdServiceInfo service) {}
+            @Override public void onDiscoveryStopped(String type) {}
+            @Override public void onStartDiscoveryFailed(String type, int code) {
+                try { nsd.stopServiceDiscovery(this); } catch (Exception ignored) {}
+            }
+            @Override public void onStopDiscoveryFailed(String type, int code) {
+                try { nsd.stopServiceDiscovery(this); } catch (Exception ignored) {}
+            }
+        };
+        activeDiscoveries.add(listener);
+        nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener);
+    }
+
+    private void finishDiscovery() {
+        for (NsdManager.DiscoveryListener listener : new ArrayList<>(activeDiscoveries)) {
+            try { nsd.stopServiceDiscovery(listener); } catch (Exception ignored) {}
+        }
+        activeDiscoveries.clear();
+        scanning = false;
+        if (multicastLock != null && multicastLock.isHeld()) {
+            try { multicastLock.release(); } catch (Exception ignored) {}
+        }
+        List<String> candidates = new ArrayList<>();
+        synchronized (discoveredPairPorts) {
+            for (String ip : discoveredPairPorts.keySet()) {
+                if (discoveredConnectPorts.containsKey(ip)) candidates.add(ip);
+            }
+        }
+        if (candidates.isEmpty()) {
+            discoveryStatus.setText("No se encontró un equipo con ambos servicios ADB. Confirma misma Wi-Fi y Depuración inalámbrica activa; también puedes introducir IP y puertos manualmente.");
+        } else if (candidates.size() == 1) {
+            selectDiscoveredDevice(candidates.get(0));
+            discoveryStatus.setText("Equipo detectado: IP y puertos completados. El modelo aparecerá al conectar.");
+        } else {
+            String[] labels = new String[candidates.size()];
+            for (int i = 0; i < candidates.size(); i++) {
+                String ip = candidates.get(i);
+                labels[i] = discoveredNames.get(ip) + " — " + ip;
+            }
+            new AlertDialog.Builder(this).setTitle("Selecciona el equipo Android")
+                .setItems(labels, (dialog, which) -> {
+                    selectDiscoveredDevice(candidates.get(which));
+                    discoveryStatus.setText("Equipo seleccionado. Conecta para identificar el modelo.");
+                }).setNegativeButton("Cancelar", null).show();
+        }
+    }
+
+    private void selectDiscoveredDevice(String ip) {
+        host.setText(ip);
+        pairingPort.setText(String.valueOf(discoveredPairPorts.get(ip)));
+        connectPort.setText(String.valueOf(discoveredConnectPorts.get(ip)));
+    }
+
     private void pairAndInspect() {
         sessionIdValue = value(sessionId);
         sessionTokenValue = value(sessionToken);
