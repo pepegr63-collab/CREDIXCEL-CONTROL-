@@ -19,7 +19,7 @@ Allow an authorized operator to use an Android companion phone (initially Oppo R
 2. On the target, enable Developer Options > Wireless debugging and open **Pair device with pairing code**.
 3. In the companion app, enter the target's pairing IP/port and temporary six-digit pairing code. Pairing is performed using the ADB TLS pairing protocol. Pairing port and post-pairing connection port are distinct; the app must not assume they are the same.
 4. Connect to the target's ADB TLS endpoint and verify model, Android release, and serial/transport identity before making changes.
-5. Download the explicitly approved CREDIXCEL APK from the panel's HTTPS endpoint, verify its SHA-256, install it, and verify package name/version.
+5. Select the previously downloaded CREDIXCEL 1.4.1 APK from local storage, verify its package name, version and SHA-256, transfer it over the paired ADB connection, install it, and verify the package path.
 6. Show a final confirmation naming the target device and explain that setting Device Owner requires a fresh/unprovisioned device. Only after explicit operator confirmation, run:
    `dpm set-device-owner --user 0 com.credixcel.control/.device.CredixcelDeviceAdminReceiver`
 7. Verify using `dpm list-owners` and package/device-policy checks. Report success or the exact failure to the panel. Never report success from command submission alone.
@@ -29,7 +29,7 @@ Allow an authorized operator to use an Android companion phone (initially Oppo R
 - Panel session tokens are one-time, short-lived, scoped to a single device record, and never contain the Android pairing PIN.
 - Require HTTPS for panel API and APK delivery.
 - Do not persist pairing PINs. Do not log PINs, ADB private keys, bearer tokens, or full APK URLs containing credentials.
-- Store the companion's ADB identity in Android Keystore-backed storage where supported.
+- Encrypt the companion's ADB private key using an AES key held by Android Keystore; keep only the public certificate in private app storage.
 - Require a human confirmation immediately before `dpm set-device-owner`.
 - Restrict the helper to a small allowlist of provisioning commands; do not provide an arbitrary remote shell endpoint from the panel.
 - Audit operator, target record, target-reported model/version, APK hash/version, command outcome, and timestamps.
