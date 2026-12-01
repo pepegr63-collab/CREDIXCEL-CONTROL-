@@ -22,14 +22,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Install Android SDK
+      - name: Verify runner Android SDK
         shell: bash
         run: |
           set -euo pipefail
-          SDKMANAGER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}" -type f -name sdkmanager -print -quit)"
-          test -n "$SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          test -d "$SDK_ROOT/platforms/android-35" || { echo "Android 35 platform is not preinstalled."; ls -la "$SDK_ROOT/platforms" || true; exit 1; }
+          test -x "$SDK_ROOT/build-tools/35.0.0/aapt" || { echo "Android build-tools 35.0.0 are missing."; ls -la "$SDK_ROOT/build-tools" || true; exit 1; }
+          echo "Using preinstalled Android SDK at $SDK_ROOT"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
