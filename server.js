@@ -167,7 +167,7 @@ const ENROLLMENT_STATES = new Set([
 ]);
 
 function enrollmentAgent(req, res, next) {
-  const bearer = (req.headers.authorization || '').replace(/^Bearer\\s+/i, '');
+  const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   if (!bearer || bearer.length > 256) return res.status(401).json({ error: 'Enrollment authorization required' });
   req.enrollmentTokenHash = crypto.createHash('sha256').update(bearer).digest('hex');
   next();
