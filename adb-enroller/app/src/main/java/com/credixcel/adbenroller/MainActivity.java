@@ -37,7 +37,9 @@ public class MainActivity extends Activity {
     private String apkHash = "";
     private String targetModel = "";
     private String androidVersion = "";
-    private volatile String sessionIdValue = "";\n    private volatile String sessionTokenValue = "";\n    private volatile String serverValue = "";
+    private volatile String sessionIdValue = "";
+    private volatile String sessionTokenValue = "";
+    private volatile String serverValue = "";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -144,7 +146,8 @@ public class MainActivity extends Activity {
     private void inspectTarget() throws Exception {
         String model = shell("getprop ro.product.model").trim();
         String version = shell("getprop ro.build.version.release").trim();
-        int sdk = Integer.parseInt(shell("getprop ro.build.version.sdk").trim());\n        if (sdk < 30) throw new IllegalStateException("El equipo requiere Android 11 o superior para emparejamiento ADB inalámbrico.");
+        int sdk = Integer.parseInt(shell("getprop ro.build.version.sdk").trim());
+        if (sdk < 30) throw new IllegalStateException("El equipo requiere Android 11 o superior para emparejamiento ADB inalámbrico.");
         String owners = shell("dpm list-owners").trim();
         String installed = shell("pm path com.credixcel.control").trim();
         targetModel = model;
