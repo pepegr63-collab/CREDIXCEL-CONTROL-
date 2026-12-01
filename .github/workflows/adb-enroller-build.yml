@@ -1,0 +1,42 @@
+name: Build CREDIXCEL ADB Enroller
+
+on:
+  push:
+    branches:
+      - feature/android-wireless-adb-enrollment
+    paths:
+      - "adb-enroller/**"
+      - ".github/workflows/adb-enroller-build.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Compile companion app
+        working-directory: adb-enroller
+        run: gradle :app:assembleDebug --no-daemon
+      - name: Verify APK identity
+        run: |
+          set -euo pipefail
+          APK="adb-enroller/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.credixcel.adbenroller'"
+          cp "$APK" CREDIXCEL-ADB-Enroller-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CREDIXCEL-ADB-Enroller-debug
+          path: CREDIXCEL-ADB-Enroller-debug.apk
+          retention-days: 14
