@@ -3,6 +3,10 @@ package com.credixcel.adbenroller;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.Context;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
+import android.net.wifi.WifiManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.ViewGroup;
@@ -19,6 +23,13 @@ import io.github.muntashirakon.adb.AdbStream;
 import java.io.*;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.InetAddress;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import android.os.Handler;
+import android.os.Looper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
@@ -31,6 +42,15 @@ public class MainActivity extends Activity {
     private static final int PICK_APK = 4101;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private EditText server, sessionId, sessionToken, host, pairingPort, pairingCode, connectPort;
+    private NsdManager nsd;
+    private WifiManager.MulticastLock multicastLock;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Map<String, Integer> discoveredPairPorts = new LinkedHashMap<>();
+    private final Map<String, Integer> discoveredConnectPorts = new LinkedHashMap<>();
+    private final Map<String, String> discoveredNames = new LinkedHashMap<>();
+    private final List<NsdManager.DiscoveryListener> activeDiscoveries = new ArrayList<>();
+    private TextView discoveryStatus;
+    private boolean scanning = false;
     private TextView output;
     private CredixcelAdbManager adb;
     private Uri apkUri;
@@ -44,7 +64,8 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         buildUi();
-        log("CREDIXCEL ADB Enroller 0.2.1\nAsistente para equipos Android autorizados.");
+        nsd = (NsdManager) getSystemService(Context.NSD_SERVICE);
+        log("CREDIXCEL ADB Enroller 0.3.0\nAsistente para equipos Android autorizados.");
     }
 
     private void buildUi() {
@@ -61,6 +82,12 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         server = field(root, "Servidor HTTPS (entorno de pruebas)", "https://credixcel-adb-test-server-rohl.onrender.com");
+        server.setEnabled(false);
+        Button scan = button(root, "Buscar equipos automáticamente en esta Wi-Fi");
+        scan.setOnClickListener(v -> discoverDevices());
+        discoveryStatus = new TextView(this);
+        discoveryStatus.setText("La búsqueda detecta los puertos ADB; el modelo se lee al conectar.");
+        root.addView(discoveryStatus);
         sessionId = field(root, "ID de sesión del panel", "");
         sessionToken = field(root, "Token temporal del panel", "");
         sessionToken.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
