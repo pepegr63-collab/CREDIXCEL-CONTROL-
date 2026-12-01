@@ -1,0 +1,64 @@
+name: Validate wireless ADB enrollment foundation
+
+on:
+  push:
+    branches:
+      - feature/android-wireless-adb-enrollment
+    paths:
+      - "server.js"
+      - "public/index.html"
+      - "docs/ANDROID_WIRELESS_ADB_ENROLLMENT.md"
+      - ".github/workflows/adb-enrollment-validation.yml"
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Validate Node.js server syntax
+        run: node --check server.js
+      - name: Validate embedded panel JavaScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          html = Path("public/index.html").read_text()
+          scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+          if len(scripts) != 1:
+              raise SystemExit(f"Expected exactly one inline script, found {len(scripts)}")
+          Path("/tmp/credixcel-panel.js").write_text(scripts[0])
+          required = [
+              "startAdbEnrollment", "checkAdbEnrollment",
+              "/api/admin/devices/", "enrollment-session"
+          ]
+          for item in required:
+              if item not in scripts[0]:
+                  raise SystemExit(f"Missing panel enrollment integration: {item}")
+          print("OK: panel enrollment controls present")
+          PY
+          node --check /tmp/credixcel-panel.js
+      - name: Validate enrollment API security invariants
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          s = Path("server.js").read_text()
+          checks = {
+              "session tokens generated with cryptographic randomness": "crypto.randomBytes(32).toString('base64url')" in s,
+              "only token hashes stored": "token_hash TEXT NOT NULL" in s and "createHash('sha256').update(agentToken)" in s,
+              "session expiry enforced": "ENROLLMENT_TTL_MS = 15 * 60 * 1000" in s and "expires_at > $2" in s,
+              "agent endpoints require bearer auth": "function enrollmentAgent" in s and "app.post('/api/enrollment/sessions/:id/status', enrollmentAgent" in s,
+              "admin endpoints protected": "app.post('/api/admin/devices/:id/enrollment-session', admin" in s,
+              "no public ADB TCP port opened by server": "net.createServer" not in s and "0.0.0.0:5555" not in s,
+          }
+          for label, ok in checks.items():
+              print(("OK: " if ok else "FAIL: ") + label)
+          if not all(checks.values()):
+              raise SystemExit("Wireless ADB enrollment security validation failed.")
+          PY
