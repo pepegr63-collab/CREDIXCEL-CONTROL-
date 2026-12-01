@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         buildUi();
-        log("CREDIXCEL ADB Enroller 0.1.0\nUsa esta herramienta solo con equipos propios o autorizados.");
+        log("CREDIXCEL ADB Enroller 0.2.1\nAsistente para equipos Android autorizados.");
     }
 
     private void buildUi() {
@@ -60,11 +60,11 @@ public class MainActivity extends Activity {
         title.setTextSize(23);
         root.addView(title);
 
-        server = field(root, "Servidor HTTPS", "https://credixcel-control-server.onrender.com");
+        server = field(root, "Servidor HTTPS (entorno de pruebas)", "https://credixcel-adb-test-server-rohl.onrender.com");
         sessionId = field(root, "ID de sesión del panel", "");
         sessionToken = field(root, "Token temporal del panel", "");
         sessionToken.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        host = field(root, "IP del Cloud Mobile C8", "");
+        host = field(root, "IP del equipo Android", "");
         pairingPort = field(root, "Puerto de emparejamiento (Wireless debugging)", "");
         pairingCode = field(root, "Código de 6 dígitos", "");
         connectPort = field(root, "Puerto de depuración (pantalla principal)", "");
@@ -127,6 +127,7 @@ public class MainActivity extends Activity {
         final String adbPortValue = value(connectPort);
         final String pinValue = value(pairingCode);
         worker.execute(() -> {
+            String stage = "validación inicial";
             try {
                 String id = sessionIdValue, token = sessionTokenValue;
                 String ip = ipValue;
@@ -137,17 +138,28 @@ public class MainActivity extends Activity {
                 if (id.isEmpty() || token.isEmpty() || ip.isEmpty() || pin.length() != 6) {
                     throw new IllegalArgumentException("Completa sesión, token, IP y PIN de 6 dígitos.");
                 }
+                stage = "registro de sesión";
                 report("PAIRING", "", "");
-                log("Emparejando con el equipo autorizado...");
+                log("Emparejando con el equipo Android autorizado...");
+                stage = "inicialización del cliente ADB";
                 adb = CredixcelAdbManager.get(this);
-                adb.setTimeout(15, java.util.concurrent.TimeUnit.SECONDS);
+                adb.setTimeout(30, java.util.concurrent.TimeUnit.SECONDS);
+                stage = "emparejamiento Wireless debugging";
                 adb.pair(ip, pairPort, pin);
                 log("Emparejamiento aceptado. Conectando al puerto de depuración...");
-                if (!adb.connect(ip, adbPort)) throw new IOException("ADB no confirmó una conexión nueva.");
+                stage = "conexión ADB";
+                if (!adb.connect(ip, adbPort)) throw new IOException("La biblioteca ADB no confirmó la conexión. Comprueba el puerto de depuración actual.");
+                stage = "registro de conexión";
                 report("CONNECTED", "", "");
+                stage = "inspección del equipo";
                 inspectTarget();
             } catch (Exception e) {
-                fail("Error de emparejamiento/conexión: " + e.getMessage());
+                String detail = "Falló la etapa: " + stage + "\n" + describeException(e);
+                try { if (adb != null) adb.disconnect(); } catch (Exception closeError) {
+                    detail += "\nError al cerrar ADB: " + describeException(closeError);
+                }
+                adb = null;
+                fail(detail);
             }
         });
     }
@@ -225,7 +237,7 @@ public class MainActivity extends Activity {
     private void confirmSetDeviceOwner() {
         new AlertDialog.Builder(this)
                 .setTitle("Confirmar Device Owner")
-                .setMessage("Esta operación modifica la administración del Cloud Mobile C8. Solo funcionará si Android permite el aprovisionamiento y no existe otro Device Owner. No realiza un restablecimiento de fábrica. ¿Deseas continuar?")
+                .setMessage("Esta operación modifica la administración del equipo Android conectado. Solo funcionará si Android permite el aprovisionamiento y no existe otro Device Owner. No realiza un restablecimiento de fábrica. ¿Deseas continuar?")
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Establecer", (dialog, which) -> setDeviceOwner())
                 .show();
@@ -294,15 +306,44 @@ public class MainActivity extends Activity {
         try (OutputStream out = connection.getOutputStream()) {
             out.write(body.toString().getBytes(StandardCharsets.UTF_8));
         }
-        int code = connection.getResponseCode();
-        if (code < 200 || code >= 300) throw new IOException("Panel rechazó el avance (HTTP " + code + ").");
-        connection.disconnect();
+        try {
+            int code = connection.getResponseCode();
+            if (code < 200 || code >= 300) {
+                String response = "";
+                InputStream error = connection.getErrorStream();
+                if (error != null) {
+                    try (InputStream in = error; ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+                        byte[] buffer = new byte[1024]; int count;
+                        while ((count = in.read(buffer)) != -1) bytes.write(buffer, 0, count);
+                        response = bytes.toString(StandardCharsets.UTF_8.name());
+                    } catch (Exception ignored) {}
+                }
+                throw new IOException("Panel HTTP " + code + (response.isEmpty() ? "" : ": " + response));
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private String describeException(Throwable error) {
+        StringBuilder detail = new StringBuilder();
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth++ < 6) {
+            if (detail.length() > 0) detail.append("\nCausa: ");
+            detail.append(current.getClass().getSimpleName());
+            if (current.getMessage() != null && !current.getMessage().trim().isEmpty()) {
+                detail.append(": ").append(current.getMessage());
+            }
+            current = current.getCause();
+        }
+        return detail.toString();
     }
 
     private void fail(String message) {
-        try { if (!sessionIdValue.isEmpty()) report("FAILED", targetModel, androidVersion); }
-        catch (Exception ignored) {}
-        log(message);
+        // ADB/network failures are retryable. Do not mark the panel session FAILED:
+        // terminal failure would prevent a fresh pairing attempt on the same session.
+        log("No se completó la operación. La sesión del panel se conserva para reintentar.\n\n" + message);
     }
 
     private static String sha256(byte[] bytes) throws Exception {
