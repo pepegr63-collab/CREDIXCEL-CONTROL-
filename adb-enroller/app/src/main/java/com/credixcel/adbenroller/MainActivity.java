@@ -62,7 +62,8 @@ public class MainActivity extends Activity {
 
         server = field(root, "Servidor HTTPS", "https://credixcel-control-server.onrender.com");
         sessionId = field(root, "ID de sesión del panel", "");
-        sessionToken = field(root, "Token temporal del panel", "");\n        sessionToken.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        sessionToken = field(root, "Token temporal del panel", "");
+        sessionToken.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         host = field(root, "IP del Cloud Mobile C8", "");
         pairingPort = field(root, "Puerto de emparejamiento (Wireless debugging)", "");
         pairingCode = field(root, "Código de 6 dígitos", "");
@@ -266,7 +267,8 @@ public class MainActivity extends Activity {
     }
 
     private void report(String status, String model, String version) throws Exception {
-        String base = serverValue.replaceAll("/+$", "");\n        if (!base.startsWith("https://")) throw new SecurityException("El servidor de enrolamiento debe usar HTTPS.");
+        String base = serverValue.replaceAll("/+$", "");
+        if (!base.startsWith("https://")) throw new SecurityException("El servidor de enrolamiento debe usar HTTPS.");
         JSONObject body = new JSONObject();
         body.put("status", status);
         body.put("targetModel", model);
