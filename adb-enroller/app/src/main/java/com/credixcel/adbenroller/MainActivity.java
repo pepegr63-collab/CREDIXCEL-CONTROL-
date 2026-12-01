@@ -119,13 +119,21 @@ public class MainActivity extends Activity {
     private String value(EditText e) { return e.getText().toString().trim(); }
 
     private void pairAndInspect() {
+        sessionIdValue = value(sessionId);
+        sessionTokenValue = value(sessionToken);
+        serverValue = value(server);
+        final String ipValue = value(host);
+        final String pairPortValue = value(pairingPort);
+        final String adbPortValue = value(connectPort);
+        final String pinValue = value(pairingCode);
         worker.execute(() -> {
             try {
-                String id = value(sessionId), token = value(sessionToken);
-                String ip = value(host);
-                int pairPort = Integer.parseInt(value(pairingPort));
-                int adbPort = Integer.parseInt(value(connectPort));
-                String pin = value(pairingCode);
+                String id = sessionIdValue, token = sessionTokenValue;
+                String ip = ipValue;
+                int pairPort = Integer.parseInt(pairPortValue);
+                int adbPort = Integer.parseInt(adbPortValue);
+                String pin = pinValue;
+                runOnUiThread(() -> pairingCode.setText(""));
                 if (id.isEmpty() || token.isEmpty() || ip.isEmpty() || pin.length() != 6) {
                     throw new IllegalArgumentException("Completa sesión, token, IP y PIN de 6 dígitos.");
                 }
