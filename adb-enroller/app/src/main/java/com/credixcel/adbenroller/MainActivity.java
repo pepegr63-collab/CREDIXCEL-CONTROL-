@@ -36,7 +36,8 @@ public class MainActivity extends Activity {
     private Uri apkUri;
     private String apkHash = "";
     private String targetModel = "";
-    private String androidVersion = "";\n    private volatile String sessionIdValue = "";\n    private volatile String sessionTokenValue = "";\n    private volatile String serverValue = "";
+    private String androidVersion = "";
+    private volatile String sessionIdValue = "";\n    private volatile String sessionTokenValue = "";\n    private volatile String serverValue = "";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -142,7 +143,8 @@ public class MainActivity extends Activity {
 
     private void inspectTarget() throws Exception {
         String model = shell("getprop ro.product.model").trim();
-        String version = shell("getprop ro.build.version.release").trim();\n        int sdk = Integer.parseInt(shell("getprop ro.build.version.sdk").trim());\n        if (sdk < 30) throw new IllegalStateException("El equipo requiere Android 11 o superior para emparejamiento ADB inalámbrico.");
+        String version = shell("getprop ro.build.version.release").trim();
+        int sdk = Integer.parseInt(shell("getprop ro.build.version.sdk").trim());\n        if (sdk < 30) throw new IllegalStateException("El equipo requiere Android 11 o superior para emparejamiento ADB inalámbrico.");
         String owners = shell("dpm list-owners").trim();
         String installed = shell("pm path com.credixcel.control").trim();
         targetModel = model;
@@ -176,7 +178,8 @@ public class MainActivity extends Activity {
                 if (info == null || !"com.credixcel.control".equals(info.packageName)) {
                     throw new SecurityException("El archivo seleccionado no es el paquete com.credixcel.control.");
                 }
-                if (!"1.4.1".equals(info.versionName)) throw new SecurityException("Selecciona el APK CREDIXCEL 1.4.1 validado. Versión encontrada: " + info.versionName);\n                apkHash = sha256(apk);
+                if (!"1.4.1".equals(info.versionName)) throw new SecurityException("Selecciona el APK CREDIXCEL 1.4.1 validado. Versión encontrada: " + info.versionName);
+                apkHash = sha256(apk);
                 report("APK_DOWNLOADING", targetModel, androidVersion);
                 log("Transfiriendo APK verificado (" + info.versionName + ")...");
                 String encoded = Base64.getEncoder().encodeToString(readAll(new FileInputStream(apk)));
