@@ -174,11 +174,20 @@ public class MainActivity extends Activity {
                         out.write(buffer, 0, n);
                     }
                 }
-                android.content.pm.PackageInfo info = getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+                android.content.pm.PackageInfo info = getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
                 if (info == null || !"com.credixcel.control".equals(info.packageName)) {
                     throw new SecurityException("El archivo seleccionado no es el paquete com.credixcel.control.");
                 }
-                if (!"1.4.1".equals(info.versionName)) throw new SecurityException("Selecciona el APK CREDIXCEL 1.4.1 validado. Versión encontrada: " + info.versionName);
+                if (!"1.4.1".equals(info.versionName) || info.getLongVersionCode() != 42L) {
+                    throw new SecurityException("Selecciona el APK CREDIXCEL 1.4.1 validado (código 42). Versión encontrada: " + info.versionName + " / " + info.getLongVersionCode());
+                }
+                if (info.signingInfo == null || info.signingInfo.getApkContentsSigners().length == 0) {
+                    throw new SecurityException("No se pudo verificar el certificado de firma del APK.");
+                }
+                String signerHash = sha256(info.signingInfo.getApkContentsSigners()[0].toByteArray());
+                if (!"23fdf14c6a592c82b6e035125581b5a3872d309d262ebc2ae2f62bbeacea051f".equalsIgnoreCase(signerHash)) {
+                    throw new SecurityException("El certificado de firma no coincide con la versión 1.4.1 validada.");
+                }
                 apkHash = sha256(apk);
                 report("APK_DOWNLOADING", targetModel, androidVersion);
                 log("Transfiriendo APK verificado (" + info.versionName + ")...");
@@ -281,6 +290,13 @@ public class MainActivity extends Activity {
         try { if (!sessionIdValue.isEmpty()) report("FAILED", targetModel, androidVersion); }
         catch (Exception ignored) {}
         log(message);
+    }
+
+    private static String sha256(byte[] bytes) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+        StringBuilder out = new StringBuilder();
+        for (byte b : digest) out.append(String.format("%02x", b));
+        return out.toString();
     }
 
     private static String sha256(File file) throws Exception {
