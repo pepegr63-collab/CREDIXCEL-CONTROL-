@@ -1,0 +1,315 @@
+package com.credixcel.adbenroller;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import androidx.annotation.Nullable;
+
+import io.github.muntashirakon.adb.AdbStream;
+
+import java.io.*;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Base64;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import org.json.JSONObject;
+
+public class MainActivity extends Activity {
+    private static final int PICK_APK = 4101;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private EditText server, sessionId, sessionToken, host, pairingPort, pairingCode, connectPort;
+    private TextView output;
+    private CredixcelAdbManager adb;
+    private Uri apkUri;
+    private String apkHash = "";
+    private String targetModel = "";
+    private String androidVersion = "";
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        buildUi();
+        log("CREDIXCEL ADB Enroller 0.1.0\nUsa esta herramienta solo con equipos propios o autorizados.");
+    }
+
+    private void buildUi() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(28, 24, 28, 24);
+        scroll.addView(root);
+        setContentView(scroll);
+
+        TextView title = new TextView(this);
+        title.setText("CREDIXCEL ADB Enroller");
+        title.setTextSize(23);
+        root.addView(title);
+
+        server = field(root, "Servidor HTTPS", "https://credixcel-control-server.onrender.com");
+        sessionId = field(root, "ID de sesión del panel", "");
+        sessionToken = field(root, "Token temporal del panel", "");
+        host = field(root, "IP del Cloud Mobile C8", "");
+        pairingPort = field(root, "Puerto de emparejamiento (Wireless debugging)", "");
+        pairingCode = field(root, "Código de 6 dígitos", "");
+        connectPort = field(root, "Puerto de depuración (pantalla principal)", "");
+
+        Button pair = button(root, "1. Emparejar y conectar por ADB");
+        pair.setOnClickListener(v -> pairAndInspect());
+
+        Button choose = button(root, "2. Seleccionar APK CREDIXCEL 1.4.1");
+        choose.setOnClickListener(v -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.setType("application/vnd.android.package-archive");
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(intent, PICK_APK);
+        });
+
+        Button install = button(root, "3. Instalar APK en el equipo conectado");
+        install.setOnClickListener(v -> installSelectedApk());
+
+        Button owner = button(root, "4. Establecer Device Owner (confirmación)");
+        owner.setOnClickListener(v -> confirmSetDeviceOwner());
+
+        output = new TextView(this);
+        output.setTextIsSelectable(true);
+        output.setTextSize(14);
+        output.setPadding(0, 20, 0, 20);
+        root.addView(output, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private EditText field(LinearLayout root, String label, String value) {
+        TextView text = new TextView(this);
+        text.setText(label);
+        root.addView(text);
+        EditText edit = new EditText(this);
+        edit.setSingleLine(true);
+        edit.setText(value);
+        root.addView(edit);
+        return edit;
+    }
+
+    private Button button(LinearLayout root, String label) {
+        Button b = new Button(this);
+        b.setText(label);
+        root.addView(b);
+        return b;
+    }
+
+    private void log(String message) {
+        runOnUiThread(() -> output.setText(message));
+    }
+
+    private String value(EditText e) { return e.getText().toString().trim(); }
+
+    private void pairAndInspect() {
+        worker.execute(() -> {
+            try {
+                String id = value(sessionId), token = value(sessionToken);
+                String ip = value(host);
+                int pairPort = Integer.parseInt(value(pairingPort));
+                int adbPort = Integer.parseInt(value(connectPort));
+                String pin = value(pairingCode);
+                if (id.isEmpty() || token.isEmpty() || ip.isEmpty() || pin.length() != 6) {
+                    throw new IllegalArgumentException("Completa sesión, token, IP y PIN de 6 dígitos.");
+                }
+                report("PAIRING", "", "");
+                log("Emparejando con el equipo autorizado...");
+                adb = CredixcelAdbManager.get(this);
+                adb.setTimeout(15, java.util.concurrent.TimeUnit.SECONDS);
+                adb.pair(ip, pairPort, pin);
+                log("Emparejamiento aceptado. Conectando al puerto de depuración...");
+                if (!adb.connect(ip, adbPort)) throw new IOException("ADB no confirmó una conexión nueva.");
+                report("CONNECTED", "", "");
+                inspectTarget();
+            } catch (Exception e) {
+                fail("Error de emparejamiento/conexión: " + e.getMessage());
+            }
+        });
+    }
+
+    private void inspectTarget() throws Exception {
+        String model = shell("getprop ro.product.model").trim();
+        String version = shell("getprop ro.build.version.release").trim();
+        String owners = shell("dpm list-owners").trim();
+        String installed = shell("pm path com.credixcel.control").trim();
+        targetModel = model;
+        androidVersion = version;
+        report("INSPECTED", model, version);
+        log("Conectado al equipo.\nModelo: " + model + "\nAndroid: " + version +
+                "\nDevice Owner actual:\n" + owners + "\n\nCREDIXCEL instalado:\n" +
+                (installed.isEmpty() ? "No" : installed) +
+                "\n\nSelecciona el APK correcto y continúa. No se ha cambiado el propietario.");
+    }
+
+    private void installSelectedApk() {
+        worker.execute(() -> {
+            try {
+                if (adb == null || !adb.isConnected()) throw new IllegalStateException("Primero conecta con el equipo.");
+                if (apkUri == null) throw new IllegalStateException("Selecciona el APK CREDIXCEL.");
+                File apk = new File(getCacheDir(), "credixcel-control.apk");
+                try (InputStream in = getContentResolver().openInputStream(apkUri);
+                     OutputStream out = new FileOutputStream(apk)) {
+                    if (in == null) throw new IOException("No se pudo abrir el APK.");
+                    byte[] buffer = new byte[8192];
+                    int n;
+                    long total = 0;
+                    while ((n = in.read(buffer)) != -1) {
+                        total += n;
+                        if (total > 35L * 1024 * 1024) throw new IOException("APK supera el límite de 35 MB.");
+                        out.write(buffer, 0, n);
+                    }
+                }
+                android.content.pm.PackageInfo info = getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+                if (info == null || !"com.credixcel.control".equals(info.packageName)) {
+                    throw new SecurityException("El archivo seleccionado no es el paquete com.credixcel.control.");
+                }
+                apkHash = sha256(apk);
+                report("APK_DOWNLOADING", targetModel, androidVersion);
+                log("Transfiriendo APK verificado (" + info.versionName + ")...");
+                String encoded = Base64.getEncoder().encodeToString(readAll(new FileInputStream(apk)));
+                AdbStream stream = adb.openStream("shell:base64 -d > /data/local/tmp/credixcel-control.apk");
+                try (OutputStream remote = stream.openOutputStream()) {
+                    remote.write(encoded.getBytes(StandardCharsets.US_ASCII));
+                }
+                try { stream.close(); } catch (Exception ignored) {}
+                String result = shell("pm install -r /data/local/tmp/credixcel-control.apk");
+                if (!result.contains("Success")) throw new IOException("Instalación no confirmada por Android: " + result);
+                String path = shell("pm path com.credixcel.control");
+                if (!path.contains("package:")) throw new IOException("Android no encuentra el paquete después de instalar.");
+                report("APK_INSTALLED", targetModel, androidVersion);
+                log("APK instalado y paquete comprobado.\nVersión: " + info.versionName +
+                        "\nSHA-256: " + apkHash + "\n\nSiguiente paso: confirmar Device Owner.");
+            } catch (Exception e) {
+                fail("No se pudo instalar el APK: " + e.getMessage());
+            }
+        });
+    }
+
+    private void confirmSetDeviceOwner() {
+        new AlertDialog.Builder(this)
+                .setTitle("Confirmar Device Owner")
+                .setMessage("Esta operación modifica la administración del Cloud Mobile C8. Solo funcionará si Android permite el aprovisionamiento y no existe otro Device Owner. No realiza un restablecimiento de fábrica. ¿Deseas continuar?")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Establecer", (dialog, which) -> setDeviceOwner())
+                .show();
+    }
+
+    private void setDeviceOwner() {
+        worker.execute(() -> {
+            try {
+                if (adb == null || !adb.isConnected()) throw new IllegalStateException("No hay conexión ADB activa.");
+                String owners = shell("dpm list-owners");
+                if (owners.contains("com.credixcel.control")) {
+                    report("VERIFIED", targetModel, androidVersion);
+                    log("CREDIXCEL ya aparece como Device Owner.\n" + owners);
+                    return;
+                }
+                String normalized = owners.toLowerCase(java.util.Locale.ROOT);
+                if (!normalized.contains("no owners") && !normalized.contains("no device owners") &&
+                        !owners.trim().isEmpty()) {
+                    throw new SecurityException("Android muestra otro propietario o un estado no vacío. No se ejecutó set-device-owner.\n" + owners);
+                }
+                String installed = shell("pm path com.credixcel.control");
+                if (!installed.contains("package:")) throw new IllegalStateException("Instala primero el APK CREDIXCEL.");
+                String result = shell("dpm set-device-owner --user 0 com.credixcel.control/.device.CredixcelDeviceAdminReceiver");
+                String verify = shell("dpm list-owners");
+                if (!verify.contains("com.credixcel.control")) {
+                    throw new IllegalStateException("Android no confirmó CREDIXCEL como propietario.\nComando: " + result + "\nVerificación: " + verify);
+                }
+                report("OWNER_SET", targetModel, androidVersion);
+                report("VERIFIED", targetModel, androidVersion);
+                log("ENROLAMIENTO VERIFICADO.\n" + verify + "\n\nEl equipo aparece con CREDIXCEL como Device Owner.");
+            } catch (Exception e) {
+                fail("No se pudo establecer/verificar Device Owner: " + e.getMessage());
+            }
+        });
+    }
+
+    private String shell(String command) throws Exception {
+        AdbStream stream = adb.openStream("shell:" + command);
+        try (InputStream in = stream.openInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int n;
+            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+            return out.toString(StandardCharsets.UTF_8.name());
+        } finally {
+            try { stream.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void report(String status, String model, String version) throws Exception {
+        String base = value(server).replaceAll("/+$", "");
+        JSONObject body = new JSONObject();
+        body.put("status", status);
+        body.put("targetModel", model);
+        body.put("androidVersion", version);
+        body.put("apkSha256", apkHash);
+        body.put("result", status);
+        HttpURLConnection connection = (HttpURLConnection) new URL(
+                base + "/api/enrollment/sessions/" + value(sessionId) + "/status").openConnection();
+        connection.setRequestMethod("POST");
+        connection.setConnectTimeout(10000);
+        connection.setReadTimeout(10000);
+        connection.setDoOutput(true);
+        connection.setRequestProperty("Authorization", "Bearer " + value(sessionToken));
+        connection.setRequestProperty("Content-Type", "application/json");
+        try (OutputStream out = connection.getOutputStream()) {
+            out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        int code = connection.getResponseCode();
+        if (code < 200 || code >= 300) throw new IOException("Panel rechazó el avance (HTTP " + code + ").");
+        connection.disconnect();
+    }
+
+    private void fail(String message) {
+        try { if (!value(sessionId).isEmpty()) report("FAILED", targetModel, androidVersion); }
+        catch (Exception ignored) {}
+        log(message);
+    }
+
+    private static String sha256(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] b = new byte[8192]; int n;
+            while ((n = in.read(b)) != -1) digest.update(b, 0, n);
+        }
+        StringBuilder out = new StringBuilder();
+        for (byte b : digest.digest()) out.append(String.format("%02x", b));
+        return out.toString();
+    }
+
+    private static byte[] readAll(InputStream input) throws IOException {
+        try (InputStream in = input; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] b = new byte[8192]; int n;
+            while ((n = in.read(b)) != -1) out.write(b, 0, n);
+            return out.toByteArray();
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PICK_APK && resultCode == Activity.RESULT_OK && data != null) {
+            apkUri = data.getData();
+            log("APK seleccionado: " + apkUri);
+        }
+    }
+
+    @Override protected void onDestroy() {
+        worker.shutdownNow();
+        if (adb != null) try { adb.disconnect(); } catch (Exception ignored) {}
+        super.onDestroy();
+    }
+}
