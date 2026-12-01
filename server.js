@@ -49,6 +49,13 @@ async function initDb() {
       status TEXT DEFAULT 'ACTIVE', message TEXT,
       uninstall_blocked INTEGER DEFAULT 0, updated_at TEXT
     );
+    CREATE TABLE IF NOT EXISTS enrollment_sessions (
+      id TEXT PRIMARY KEY, device_id TEXT NOT NULL,
+      token_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'CREATED',
+      created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL, target_model TEXT,
+      android_version TEXT, apk_sha256 TEXT, result TEXT
+    );
     CREATE TABLE IF NOT EXISTS audit (
       id TEXT PRIMARY KEY, action TEXT NOT NULL, entity TEXT,
       entity_id TEXT, details TEXT, created_at TEXT NOT NULL
@@ -148,6 +155,109 @@ app.post('/api/admin/devices', admin, async (req, res, next) => {
     await pool.query('INSERT INTO devices(id,enrollment_code,updated_at) VALUES($1,$2,$3)', [deviceId, code, now()]);
     await audit('DEVICE_CREATED', 'device', deviceId, code);
     res.json({ id: deviceId, enrollmentCode: code });
+  } catch (e) { next(e); }
+});
+
+// Short-lived ADB enrollment sessions. The raw agent token is returned only once.
+const ENROLLMENT_TTL_MS = 15 * 60 * 1000;
+const ENROLLMENT_STATES = new Set([
+  'CREATED', 'PAIRING', 'CONNECTED', 'INSPECTED',
+  'APK_DOWNLOADING', 'APK_INSTALLED', 'OWNER_SET',
+  'VERIFIED', 'FAILED', 'CANCELLED'
+]);
+
+function enrollmentAgent(req, res, next) {
+  const bearer = (req.headers.authorization || '').replace(/^Bearer\\s+/i, '');
+  if (!bearer || bearer.length > 256) return res.status(401).json({ error: 'Enrollment authorization required' });
+  req.enrollmentTokenHash = crypto.createHash('sha256').update(bearer).digest('hex');
+  next();
+}
+
+app.post('/api/admin/devices/:id/enrollment-session', admin, async (req, res, next) => {
+  try {
+    const device = await pool.query('SELECT id,device_name FROM devices WHERE id=$1', [req.params.id]);
+    if (!device.rows[0]) return res.status(404).json({ error: 'Device not found' });
+    await pool.query(
+      "UPDATE enrollment_sessions SET status='CANCELLED',updated_at=$1 WHERE device_id=$2 AND status NOT IN ('VERIFIED','FAILED','CANCELLED')",
+      [now(), req.params.id]
+    );
+    const sessionId = id();
+    const agentToken = crypto.randomBytes(32).toString('base64url');
+    const createdAt = new Date();
+    const expiresAt = new Date(createdAt.getTime() + ENROLLMENT_TTL_MS).toISOString();
+    const created = createdAt.toISOString();
+    const tokenHash = crypto.createHash('sha256').update(agentToken).digest('hex');
+    await pool.query(
+      'INSERT INTO enrollment_sessions(id,device_id,token_hash,status,created_at,expires_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7)',
+      [sessionId, req.params.id, tokenHash, 'CREATED', created, expiresAt, created]
+    );
+    await audit('ADB_ENROLLMENT_SESSION_CREATED', 'device', req.params.id, sessionId);
+    res.status(201).json({ sessionId, agentToken, expiresAt, deviceName: device.rows[0].device_name || '' });
+  } catch (e) { next(e); }
+});
+
+app.get('/api/admin/enrollment-sessions/:id', admin, async (req, res, next) => {
+  try {
+    const r = await pool.query(
+      'SELECT id,device_id,status,created_at,expires_at,updated_at,target_model,android_version,apk_sha256,result FROM enrollment_sessions WHERE id=$1',
+      [req.params.id]
+    );
+    if (!r.rows[0]) return res.status(404).json({ error: 'Enrollment session not found' });
+    const row = r.rows[0];
+    if (Date.parse(row.expires_at) <= Date.now() && !['VERIFIED','FAILED','CANCELLED'].includes(row.status)) {
+      await pool.query("UPDATE enrollment_sessions SET status='CANCELLED',updated_at=$1 WHERE id=$2", [now(), row.id]);
+      row.status = 'CANCELLED';
+      row.result = 'Session expired';
+    }
+    res.json(row);
+  } catch (e) { next(e); }
+});
+
+app.post('/api/admin/enrollment-sessions/:id/cancel', admin, async (req, res, next) => {
+  try {
+    const r = await pool.query(
+      "UPDATE enrollment_sessions SET status='CANCELLED',updated_at=$1 WHERE id=$2 AND status NOT IN ('VERIFIED','FAILED','CANCELLED') RETURNING id",
+      [now(), req.params.id]
+    );
+    if (!r.rowCount) return res.status(404).json({ error: 'Active enrollment session not found' });
+    await audit('ADB_ENROLLMENT_SESSION_CANCELLED', 'enrollment_session', req.params.id);
+    res.json({ cancelled: true });
+  } catch (e) { next(e); }
+});
+
+app.get('/api/enrollment/sessions/:id', enrollmentAgent, async (req, res, next) => {
+  try {
+    const r = await pool.query(
+      'SELECT id,device_id,status,created_at,expires_at,updated_at FROM enrollment_sessions WHERE id=$1 AND token_hash=$2',
+      [req.params.id, req.enrollmentTokenHash]
+    );
+    const row = r.rows[0];
+    if (!row) return res.status(401).json({ error: 'Invalid enrollment session' });
+    if (Date.parse(row.expires_at) <= Date.now() && !['VERIFIED','FAILED','CANCELLED'].includes(row.status)) {
+      await pool.query("UPDATE enrollment_sessions SET status='CANCELLED',updated_at=$1 WHERE id=$2", [now(), row.id]);
+      return res.status(410).json({ error: 'Enrollment session expired' });
+    }
+    res.json(row);
+  } catch (e) { next(e); }
+});
+
+app.post('/api/enrollment/sessions/:id/status', enrollmentAgent, async (req, res, next) => {
+  try {
+    const { status, targetModel = '', androidVersion = '', apkSha256 = '', result = '' } = req.body || {};
+    if (!ENROLLMENT_STATES.has(status) || status === 'CREATED' || status === 'CANCELLED') {
+      return res.status(400).json({ error: 'Invalid enrollment status' });
+    }
+    for (const value of [targetModel, androidVersion, apkSha256, result]) {
+      if (typeof value !== 'string' || value.length > 512) return res.status(400).json({ error: 'Invalid enrollment metadata' });
+    }
+    if (apkSha256 && !/^[a-f0-9]{64}$/i.test(apkSha256)) return res.status(400).json({ error: 'Invalid APK SHA-256' });
+    const r = await pool.query(
+      'UPDATE enrollment_sessions SET status=$1,updated_at=$2,target_model=NULLIF($3,\'\'),android_version=NULLIF($4,\'\'),apk_sha256=NULLIF($5,\'\'),result=NULLIF($6,\'\') WHERE id=$7 AND token_hash=$8 AND expires_at > $2 AND status NOT IN (\'VERIFIED\',\'FAILED\',\'CANCELLED\') RETURNING id,device_id,status,updated_at',
+      [status, now(), targetModel, androidVersion, apkSha256, result, req.params.id, req.enrollmentTokenHash]
+    );
+    if (!r.rowCount) return res.status(409).json({ error: 'Session invalid, expired, or already closed' });
+    await audit('ADB_ENROLLMENT_PROGRESS', 'enrollment_session', req.params.id, status);
+    res.json(r.rows[0]);
   } catch (e) { next(e); }
 });
 
