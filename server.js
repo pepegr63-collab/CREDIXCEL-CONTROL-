@@ -280,7 +280,7 @@ app.post('/api/enrollment/sessions/:id/status', enrollmentAgent, async (req, res
     }
     if (apkSha256 && !/^[a-f0-9]{64}$/i.test(apkSha256)) return res.status(400).json({ error: 'Invalid APK SHA-256' });
     const r = await pool.query(
-      'UPDATE enrollment_sessions SET status=$1,updated_at=$2,target_model=NULLIF($3,\'\'),android_version=NULLIF($4,\'\'),apk_sha256=NULLIF($5,\'\'),result=NULLIF($6,\'\') WHERE id=$7 AND token_hash=$8 AND expires_at > $2 AND status NOT IN (\'VERIFIED\',\'FAILED\',\'CANCELLED\') RETURNING id,device_id,status,updated_at',
+      'UPDATE enrollment_sessions SET status=$1,updated_at=$2,target_model=NULLIF($3,\'\'),android_version=NULLIF($4,\'\'),apk_sha256=NULLIF($5,\'\'),result=NULLIF($6,\'\') WHERE id=$7 AND token_hash=$8 AND expires_at > $2 AND status NOT IN (\'VERIFIED\',\'FAILED\',\'CANCELLED\') AND ($1 <> \'VERIFIED\' OR status=\'OWNER_SET\') RETURNING id,device_id,status,updated_at',
       [status, now(), targetModel, androidVersion, apkSha256, result, req.params.id, req.enrollmentTokenHash]
     );
     if (!r.rowCount) return res.status(409).json({ error: 'Session invalid, expired, or already closed' });
