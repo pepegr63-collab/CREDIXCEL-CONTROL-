@@ -52,6 +52,8 @@ public class MainActivity extends Activity {
     private TextView discoveryStatus;
     private boolean scanning = false;
     private TextView output;
+    private Button installButton;
+    private volatile boolean installInProgress = false;
     private CredixcelAdbManager adb;
     private Uri apkUri;
     private String apkHash = "";
@@ -66,7 +68,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         buildUi();
         nsd = (NsdManager) getSystemService(Context.NSD_SERVICE);
-        log("CREDIXCEL ADB Enroller 0.4.0\nEnrolamiento de equipos nuevos y registro automático.");
+        log("CREDIXCEL ADB Enroller 0.4.1\nEnrolamiento de equipos nuevos y registro automático.");
     }
 
     private void buildUi() {
@@ -109,8 +111,8 @@ public class MainActivity extends Activity {
             startActivityForResult(intent, PICK_APK);
         });
 
-        Button install = button(root, "3. Instalar APK en el equipo conectado");
-        install.setOnClickListener(v -> installSelectedApk());
+        installButton = button(root, "3. Instalar APK en el equipo conectado");
+        installButton.setOnClickListener(v -> installSelectedApk());
 
         Button owner = button(root, "4. Establecer Device Owner (confirmación)");
         owner.setOnClickListener(v -> confirmSetDeviceOwner());
@@ -309,56 +311,108 @@ public class MainActivity extends Activity {
                 "\n\nSelecciona el APK correcto y continúa. No se ha cambiado el propietario.");
     }
 
+    private void setInstallUi(boolean busy, String message) {
+        runOnUiThread(() -> {
+            installInProgress = busy;
+            if (installButton != null) {
+                installButton.setEnabled(!busy);
+                installButton.setText(busy ? "Instalando APK... espera" : "3. Instalar APK en el equipo conectado");
+            }
+            if (message != null && !message.isEmpty()) log(message);
+        });
+    }
+
     private void installSelectedApk() {
+        if (installInProgress) return;
+        if (adb == null || !adb.isConnected()) {
+            log("No se inició la instalación: primero conecta con el equipo por ADB.");
+            return;
+        }
+        if (apkUri == null) {
+            log("No se inició la instalación: primero selecciona el APK CREDIXCEL 1.4.1.");
+            return;
+        }
+        setInstallUi(true, "Preparando instalación...\n1/5 Abriendo el APK seleccionado.");
         worker.execute(() -> {
             try {
-                if (adb == null || !adb.isConnected()) throw new IllegalStateException("Primero conecta con el equipo.");
-                if (apkUri == null) throw new IllegalStateException("Selecciona el APK CREDIXCEL.");
+                if (adb == null || !adb.isConnected()) throw new IllegalStateException("La conexión ADB ya no está activa.");
                 File apk = new File(getCacheDir(), "credixcel-control.apk");
+                setInstallUi(true, "Preparando instalación...\n1/5 Leyendo el APK desde el selector de archivos.");
+                long total = 0;
                 try (InputStream in = getContentResolver().openInputStream(apkUri);
                      OutputStream out = new FileOutputStream(apk)) {
-                    if (in == null) throw new IOException("No se pudo abrir el APK.");
+                    if (in == null) throw new IOException("Android no pudo abrir el archivo seleccionado.");
                     byte[] buffer = new byte[8192];
                     int n;
-                    long total = 0;
                     while ((n = in.read(buffer)) != -1) {
                         total += n;
-                        if (total > 35L * 1024 * 1024) throw new IOException("APK supera el límite de 35 MB.");
+                        if (total > 35L * 1024 * 1024) throw new IOException("El APK supera el límite permitido de 35 MB.");
                         out.write(buffer, 0, n);
                     }
                 }
-                android.content.pm.PackageInfo info = getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+                if (total == 0) throw new IOException("El archivo seleccionado está vacío.");
+                setInstallUi(true, "Preparando instalación...\n2/5 Validando paquete, versión y firma (" + (total / 1024) + " KB).");
+                android.content.pm.PackageInfo info = getPackageManager().getPackageArchiveInfo(
+                        apk.getAbsolutePath(), android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
                 if (info == null || !"com.credixcel.control".equals(info.packageName)) {
-                    throw new SecurityException("El archivo seleccionado no es el paquete com.credixcel.control.");
+                    throw new SecurityException("El archivo no es el paquete com.credixcel.control.");
                 }
                 if (!"1.4.1".equals(info.versionName) || info.getLongVersionCode() != 42L) {
-                    throw new SecurityException("Selecciona el APK CREDIXCEL 1.4.1 validado (código 42). Versión encontrada: " + info.versionName + " / " + info.getLongVersionCode());
+                    throw new SecurityException("Se requiere CREDIXCEL 1.4.1 (código 42). Encontrado: "
+                            + info.versionName + " / " + info.getLongVersionCode());
                 }
                 if (info.signingInfo == null || info.signingInfo.getApkContentsSigners().length == 0) {
-                    throw new SecurityException("No se pudo verificar el certificado de firma del APK.");
+                    throw new SecurityException("No se pudo verificar el certificado de firma.");
                 }
                 String signerHash = sha256(info.signingInfo.getApkContentsSigners()[0].toByteArray());
                 if (!"23fdf14c6a592c82b6e035125581b5a3872d309d262ebc2ae2f62bbeacea051f".equalsIgnoreCase(signerHash)) {
-                    throw new SecurityException("El certificado de firma no coincide con la versión 1.4.1 validada.");
+                    throw new SecurityException("La firma no coincide con el APK CREDIXCEL 1.4.1 aprobado para esta prueba.");
                 }
                 apkHash = sha256(apk);
                 report("APK_DOWNLOADING", targetModel, androidVersion);
-                log("Transfiriendo APK verificado (" + info.versionName + ")...");
-                String encoded = Base64.getEncoder().encodeToString(readAll(new FileInputStream(apk)));
+
+                setInstallUi(true, "Preparando instalación...\n3/5 Transfiriendo APK verificado al equipo por ADB.");
                 AdbStream stream = adb.openStream("shell:base64 -d > /data/local/tmp/credixcel-control.apk");
-                try (OutputStream remote = stream.openOutputStream()) {
-                    remote.write(encoded.getBytes(StandardCharsets.US_ASCII));
+                long sent = 0;
+                // 48 KiB is divisible by three, so each Base64 block can be decoded
+                // independently without padding in the middle of the stream.
+                byte[] buffer = new byte[48 * 1024];
+                try (InputStream in = new FileInputStream(apk);
+                     OutputStream remote = stream.openOutputStream()) {
+                    int n;
+                    while ((n = in.read(buffer)) != -1) {
+                        byte[] chunk = new byte[n];
+                        System.arraycopy(buffer, 0, chunk, 0, n);
+                        byte[] encoded = Base64.getEncoder().encode(chunk);
+                        remote.write(encoded);
+                        sent += n;
+                        final long progress = sent;
+                        final long fileSize = total;
+                        runOnUiThread(() -> log("Transfiriendo APK por ADB... "
+                                + (progress * 100 / fileSize) + "% (" + (progress / 1024)
+                                + " / " + (fileSize / 1024) + " KB)."));
+                    }
+                    remote.flush();
                 }
-                try { stream.close(); } catch (Exception ignored) {}
+                // Closing the ADB output stream signals EOF to the remote base64 process.
+                // Do not close AdbStream a second time; 0.4.1 fixed duplicate stream-close errors.
+
+                setInstallUi(true, "Preparando instalación...\n4/5 Android está instalando el paquete.");
                 String result = shell("pm install -r /data/local/tmp/credixcel-control.apk");
-                if (!result.contains("Success")) throw new IOException("Instalación no confirmada por Android: " + result);
+                if (!result.contains("Success")) {
+                    throw new IOException("Android no confirmó la instalación: " + result);
+                }
+                setInstallUi(true, "Preparando instalación...\n5/5 Verificando el paquete instalado en Android.");
                 String path = shell("pm path com.credixcel.control");
                 if (!path.contains("package:")) throw new IOException("Android no encuentra el paquete después de instalar.");
+                String installedVersion = shell("dumpsys package com.credixcel.control | grep -m 1 versionName");
                 report("APK_INSTALLED", targetModel, androidVersion);
-                log("APK instalado y paquete comprobado.\nVersión: " + info.versionName +
-                        "\nSHA-256: " + apkHash + "\n\nSiguiente paso: confirmar Device Owner.");
+                setInstallUi(false, "INSTALACIÓN CONFIRMADA POR ANDROID.\nVersión: " + info.versionName
+                        + "\n" + installedVersion.trim() + "\nSHA-256: " + apkHash
+                        + "\n\nEl paquete está presente. El paso 4 sigue requiriendo confirmación explícita.");
             } catch (Exception e) {
-                fail("No se pudo instalar el APK: " + e.getMessage());
+                setInstallUi(false, "No se completó la instalación. La sesión se conserva para revisar y reintentar.\n\n"
+                        + describeException(e));
             }
         });
     }
