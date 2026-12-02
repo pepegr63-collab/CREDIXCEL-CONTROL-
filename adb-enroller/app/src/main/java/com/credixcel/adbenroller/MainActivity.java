@@ -41,7 +41,7 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
     private static final int PICK_APK = 4101;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private EditText server, sessionId, sessionToken, host, pairingPort, pairingCode, connectPort;
+    private EditText server, adminPassword, host, pairingPort, pairingCode, connectPort;
     private NsdManager nsd;
     private WifiManager.MulticastLock multicastLock;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -59,13 +59,14 @@ public class MainActivity extends Activity {
     private String androidVersion = "";
     private volatile String sessionIdValue = "";
     private volatile String sessionTokenValue = "";
+    private volatile String adminToken = "";
     private volatile String serverValue = "";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         buildUi();
         nsd = (NsdManager) getSystemService(Context.NSD_SERVICE);
-        log("CREDIXCEL ADB Enroller 0.3.0\nAsistente para equipos Android autorizados.");
+        log("CREDIXCEL ADB Enroller 0.4.0\nEnrolamiento de equipos nuevos y registro automático.");
     }
 
     private void buildUi() {
@@ -88,9 +89,10 @@ public class MainActivity extends Activity {
         discoveryStatus = new TextView(this);
         discoveryStatus.setText("La búsqueda detecta los puertos ADB; el modelo se lee al conectar.");
         root.addView(discoveryStatus);
-        sessionId = field(root, "ID de sesión del panel", "");
-        sessionToken = field(root, "Token temporal del panel", "");
-        sessionToken.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        adminPassword = field(root, "Contraseña de administrador del panel", "");
+        adminPassword.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        Button login = button(root, "Iniciar sesión y preparar enrolamiento nuevo");
+        login.setOnClickListener(v -> adminLogin());
         host = field(root, "IP del equipo Android", "");
         pairingPort = field(root, "Puerto de emparejamiento (Wireless debugging)", "");
         pairingCode = field(root, "Código de 6 dígitos", "");
@@ -248,8 +250,7 @@ public class MainActivity extends Activity {
     }
 
     private void pairAndInspect() {
-        sessionIdValue = value(sessionId);
-        sessionTokenValue = value(sessionToken);
+        serverValue = value(server);
         serverValue = value(server);
         final String ipValue = value(host);
         final String pairPortValue = value(pairingPort);
@@ -258,17 +259,15 @@ public class MainActivity extends Activity {
         worker.execute(() -> {
             String stage = "validación inicial";
             try {
-                String id = sessionIdValue, token = sessionTokenValue;
                 String ip = ipValue;
                 int pairPort = Integer.parseInt(pairPortValue);
                 int adbPort = Integer.parseInt(adbPortValue);
                 String pin = pinValue;
                 runOnUiThread(() -> pairingCode.setText(""));
-                if (id.isEmpty() || token.isEmpty() || ip.isEmpty() || pin.length() != 6) {
-                    throw new IllegalArgumentException("Completa sesión, token, IP y PIN de 6 dígitos.");
+                if (adminToken.isEmpty()) throw new IllegalStateException("Primero inicia sesión como administrador.");
+                if (ip.isEmpty() || pin.length() != 6) {
+                    throw new IllegalArgumentException("Completa IP y PIN de 6 dígitos de Depuración inalámbrica.");
                 }
-                stage = "registro de sesión";
-                report("PAIRING", "", "");
                 log("Emparejando con el equipo Android autorizado...");
                 stage = "inicialización del cliente ADB";
                 adb = CredixcelAdbManager.get(this);
@@ -278,7 +277,8 @@ public class MainActivity extends Activity {
                 log("Emparejamiento aceptado. Conectando al puerto de depuración...");
                 stage = "conexión ADB";
                 if (!adb.connect(ip, adbPort)) throw new IOException("La biblioteca ADB no confirmó la conexión. Comprueba el puerto de depuración actual.");
-                stage = "registro de conexión";
+                stage = "preparación segura del registro";
+                createNewEnrollmentSession();
                 report("CONNECTED", "", "");
                 stage = "inspección del equipo";
                 inspectTarget();
@@ -396,7 +396,7 @@ public class MainActivity extends Activity {
                 }
                 report("OWNER_SET", targetModel, androidVersion);
                 report("VERIFIED", targetModel, androidVersion);
-                log("ENROLAMIENTO VERIFICADO.\n" + verify + "\n\nEl equipo aparece con CREDIXCEL como Device Owner.");
+                log("ENROLAMIENTO VERIFICADO.\n" + verify + "\n\nEl equipo ya aparece automáticamente en el panel como ACTIVO y Device Owner confirmado. Agrega allí los datos del cliente y los IMEI.");
             } catch (Exception e) {
                 fail("No se pudo establecer/verificar Device Owner: " + e.getMessage());
             }
@@ -424,6 +424,7 @@ public class MainActivity extends Activity {
         body.put("androidVersion", version);
         body.put("apkSha256", apkHash);
         body.put("result", status);
+        if (sessionIdValue.isEmpty() || sessionTokenValue.isEmpty()) throw new IllegalStateException("No existe una sesión interna de enrolamiento.");
         HttpURLConnection connection = (HttpURLConnection) new URL(
                 base + "/api/enrollment/sessions/" + sessionIdValue + "/status").openConnection();
         connection.setRequestMethod("POST");
@@ -467,6 +468,61 @@ public class MainActivity extends Activity {
             current = current.getCause();
         }
         return detail.toString();
+    }
+
+    private void adminLogin() {
+        final String password = value(adminPassword);
+        serverValue = value(server);
+        worker.execute(() -> {
+            try {
+                if (password.isEmpty()) throw new IllegalArgumentException("Introduce la contraseña de administrador.");
+                JSONObject body = new JSONObject();
+                body.put("username", "admin");
+                body.put("password", password);
+                JSONObject response = postJson("/api/admin/login", body, null);
+                adminToken = response.getString("token");
+                runOnUiThread(() -> {
+                    adminPassword.setText("");
+                    log("Sesión administrativa iniciada.\nAhora busca el equipo, empareja ADB e instala CREDIXCEL 1.4.1.");
+                });
+            } catch (Exception e) { fail("No se pudo iniciar sesión: " + describeException(e)); }
+        });
+    }
+
+    private void createNewEnrollmentSession() throws Exception {
+        if (sessionIdValue.isEmpty() || sessionTokenValue.isEmpty()) {
+            JSONObject response = postJson("/api/admin/adb-enrollment/start", new JSONObject(), adminToken);
+            sessionIdValue = response.getString("sessionId");
+            sessionTokenValue = response.getString("agentToken");
+        }
+    }
+
+    private JSONObject postJson(String path, JSONObject body, String bearer) throws Exception {
+        String base = serverValue.replaceAll("/+$", "");
+        if (!base.startsWith("https://")) throw new SecurityException("El servidor debe usar HTTPS.");
+        HttpURLConnection connection = (HttpURLConnection) new URL(base + path).openConnection();
+        connection.setRequestMethod("POST");
+        connection.setConnectTimeout(15000);
+        connection.setReadTimeout(15000);
+        connection.setDoOutput(true);
+        connection.setRequestProperty("Content-Type", "application/json");
+        if (bearer != null && !bearer.isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + bearer);
+        try (OutputStream out = connection.getOutputStream()) {
+            out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        try {
+            int code = connection.getResponseCode();
+            InputStream stream = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
+            String response;
+            try (InputStream in = stream; ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+                if (in == null) throw new IOException("Respuesta vacía del servidor (HTTP " + code + ").");
+                byte[] buffer = new byte[2048]; int n;
+                while ((n = in.read(buffer)) != -1) bytes.write(buffer, 0, n);
+                response = bytes.toString(StandardCharsets.UTF_8.name());
+            }
+            if (code < 200 || code >= 300) throw new IOException("Servidor HTTP " + code + ": " + response);
+            return new JSONObject(response);
+        } finally { connection.disconnect(); }
     }
 
     private void fail(String message) {
