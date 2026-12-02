@@ -405,13 +405,15 @@ public class MainActivity extends Activity {
 
     private String shell(String command) throws Exception {
         AdbStream stream = adb.openStream("shell:" + command);
-        try (InputStream in = stream.openInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+        // Closing the stream's InputStream also closes its underlying ADB stream.
+        // Do not close AdbStream again: libadb may throw IOExceptionStream close
+        // when the same stream is closed twice.
+        try (InputStream in = stream.openInputStream();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[4096];
             int n;
             while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
             return out.toString(StandardCharsets.UTF_8.name());
-        } finally {
-            try { stream.close(); } catch (Exception ignored) {}
         }
     }
 
