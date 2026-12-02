@@ -45,7 +45,7 @@
 
     <section>
       <h2>Enrolamiento por depuración inalámbrica</h2>
-      <p>Prepara una sesión temporal para que la aplicación auxiliar del teléfono administrador se conecte al equipo por ADB inalámbrico. El código de sesión vence en 15 minutos.</p>
+      <p>La APK CREDIXCEL ADB puede iniciar sesión con tu cuenta administrativa y crear internamente una sesión temporal. Los equipos nuevos solo aparecerán aquí después de verificar Device Owner.</p>
       <pre id="adbEnrollmentInfo" aria-live="polite">Selecciona «Preparar ADB» en el equipo que quieras enrolar.</pre>
       <button onclick="checkAdbEnrollment()">Consultar progreso de enrolamiento</button>
       <h2>Registrar equipo</h2>
@@ -130,7 +130,7 @@ async function loadDevices() {
       const title = document.createElement('h3');
       title.textContent = d.device_name || 'Equipo sin enrolar';
       const info = document.createElement('p');
-      info.textContent = `Estado: ${d.status} · Cliente: ${d.client_name || 'Sin asignar'} · Código: ${d.enrollment_code}`;
+      info.textContent = `Estado: ${d.status} · Enrolamiento: ${d.enrollment_status || 'Pendiente'} · Device Owner: ${d.owner_confirmed ? 'Confirmado' : 'No confirmado'} · Cliente: ${d.client_name || 'Sin asignar'} · Código: ${d.enrollment_code}`;
       const select = document.createElement('select');
       [['ACTIVE','Activo'],['PAYMENT_DUE','Pago pendiente'],['LOCKED','Bloqueado']].forEach(([v,l])=>{
         const o = document.createElement('option'); o.value=v; o.textContent=l; o.selected=d.status===v; select.append(o);
