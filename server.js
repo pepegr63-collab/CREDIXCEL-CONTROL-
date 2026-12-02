@@ -61,6 +61,13 @@ async function initDb() {
       entity_id TEXT, details TEXT, created_at TEXT NOT NULL
     );
   `);
+  await pool.query(`
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_status TEXT DEFAULT 'PENDING';
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS owner_confirmed BOOLEAN DEFAULT FALSE;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_model TEXT;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS android_version TEXT;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS apk_sha256 TEXT;
+  `);
 }
 
 const audit = (action, entity, entityId, details = '') =>
@@ -196,6 +203,27 @@ app.post('/api/admin/devices/:id/enrollment-session', admin, async (req, res, ne
   } catch (e) { next(e); }
 });
 
+
+// Create an ADB enrollment session for a NEW device. The device row is created
+// only after the agent verifies Device Owner, so failed attempts never appear as enrolled.
+app.post('/api/admin/adb-enrollment/start', admin, async (req, res, next) => {
+  try {
+    const sessionId = id();
+    const deviceId = id();
+    const agentToken = crypto.randomBytes(32).toString('base64url');
+    const createdAt = new Date();
+    const created = createdAt.toISOString();
+    const expiresAt = new Date(createdAt.getTime() + ENROLLMENT_TTL_MS).toISOString();
+    const tokenHash = crypto.createHash('sha256').update(agentToken).digest('hex');
+    await pool.query(
+      'INSERT INTO enrollment_sessions(id,device_id,token_hash,status,created_at,expires_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7)',
+      [sessionId, deviceId, tokenHash, 'CREATED', created, expiresAt, created]
+    );
+    await audit('ADB_NEW_DEVICE_SESSION_CREATED', 'enrollment_session', sessionId, deviceId);
+    res.status(201).json({ sessionId, agentToken, expiresAt });
+  } catch (e) { next(e); }
+});
+
 app.get('/api/admin/enrollment-sessions/:id', admin, async (req, res, next) => {
   try {
     const r = await pool.query(
@@ -256,6 +284,21 @@ app.post('/api/enrollment/sessions/:id/status', enrollmentAgent, async (req, res
       [status, now(), targetModel, androidVersion, apkSha256, result, req.params.id, req.enrollmentTokenHash]
     );
     if (!r.rowCount) return res.status(409).json({ error: 'Session invalid, expired, or already closed' });
+    if (status === 'VERIFIED') {
+      const session = await pool.query('SELECT status,target_model,android_version,apk_sha256 FROM enrollment_sessions WHERE id=$1', [req.params.id]);
+      const meta = session.rows[0];
+      if (!meta || !meta.target_model || !meta.android_version || !meta.apk_sha256) {
+        return res.status(409).json({ error: 'Device Owner verification requires model, Android version and APK hash' });
+      }
+      const enrollmentCode = crypto.randomBytes(5).toString('hex').toUpperCase();
+      await pool.query(
+        `INSERT INTO devices(id,enrollment_code,device_name,status,enrollment_status,owner_confirmed,device_model,android_version,apk_sha256,updated_at)
+         VALUES($1,$2,$3,'ACTIVE','ENROLLED',TRUE,$3,$4,$5,$6)
+         ON CONFLICT (id) DO NOTHING`,
+        [r.rows[0].device_id, enrollmentCode, meta.target_model, meta.android_version, meta.apk_sha256, now()]
+      );
+      await audit('ADB_DEVICE_OWNER_VERIFIED', 'device', r.rows[0].device_id, meta.target_model);
+    }
     await audit('ADB_ENROLLMENT_PROGRESS', 'enrollment_session', req.params.id, status);
     res.json(r.rows[0]);
   } catch (e) { next(e); }
