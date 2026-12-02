@@ -6,7 +6,7 @@ Android companion application for the CREDIXCEL administrative enrollment workfl
 - Companion: Oppo Reno 10 5G (Android 11+)
 - Target: Cloud Mobile Stratus C8 / Motorola G15 (Android 15)
 - Package: `com.credixcel.adbenroller`
-- Version: `0.1.0` (development build)
+- Version: `0.4.1` (versionCode 6; development build)
 
 ## Operator steps
 1. Open the admin panel and select **Preparar ADB** for the intended device.
@@ -18,7 +18,7 @@ Android companion application for the CREDIXCEL administrative enrollment workfl
 7. Review the target and explicitly confirm the Device Owner operation. The helper verifies dpm list-owners after the command and reports progress to the panel.
 
 ## Important
-- This is an early development build, not approved for production enrollment yet.
+- This is a development build for controlled testing, not approved for production enrollment yet. The APK installation step validates package, version, signing certificate and SHA-256 before transferring in 48 KiB chunks.
 - No automatic factory reset is performed.
 - The target must satisfy Android's Device Owner provisioning requirements. A configured device with another owner or account state may be rejected by Android.
 - ADB pairing and ADB traffic stay on the local Wi-Fi network. The panel API uses HTTPS and a short-lived bearer token; the PIN is never sent to the panel.
