@@ -150,7 +150,7 @@ import com.credixcel.control.messaging.ACTION_CREDIXCEL_LOCK_MESSAGE_UPDATED""",
         val currentRevision = lockMessageRevision
         MaterialTheme {""", 1)
     s = s.replace("""                Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {
-                    Text("CREDIXCEL CONTROL"""", """                Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {
+                    Text("CREDIXCEL CONTROL""", """                Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {
                     @Suppress("UNUSED_VARIABLE") val revisionForRecomposition = currentRevision
                     Text("CREDIXCEL CONTROL"""", 1)
 main.write_text(s)
