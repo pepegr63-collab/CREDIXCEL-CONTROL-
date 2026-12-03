@@ -387,32 +387,46 @@ public class MainActivity extends Activity {
                 apkHash = sha256(apk);
                 report("APK_DOWNLOADING", targetModel, androidVersion);
 
-                setInstallUi(true, "Preparando instalación...\n3/5 Transfiriendo APK verificado al equipo por ADB.");
-                AdbStream stream = adb.openStream("shell:base64 -d > /data/local/tmp/credixcel-control.apk");
+                setInstallUi(true, "Preparando instalación...\\n3/5 Transfiriendo APK verificado al equipo por ADB.");
+                final String remoteApk = "/data/local/tmp/credixcel-control.apk";
+                AdbStream stream = adb.openStream("shell:cat > " + remoteApk);
                 long sent = 0;
-                // 48 KiB is divisible by three, so each Base64 block can be decoded
-                // independently without padding in the middle of the stream.
-                byte[] buffer = new byte[48 * 1024];
                 try (InputStream in = new FileInputStream(apk);
                      OutputStream remote = stream.openOutputStream()) {
+                    byte[] buffer = new byte[32 * 1024];
                     int n;
                     while ((n = in.read(buffer)) != -1) {
-                        byte[] chunk = new byte[n];
-                        System.arraycopy(buffer, 0, chunk, 0, n);
-                        byte[] encoded = Base64.getEncoder().encode(chunk);
-                        remote.write(encoded);
+                        remote.write(buffer, 0, n);
                         sent += n;
                         final long progress = sent;
                         final long fileSize = total;
-                        runOnUiThread(() -> log("Transfiriendo APK por ADB... "
+                        runOnUiThread(() -> log("Transfiriendo APK binario por ADB... "
                                 + (progress * 100 / fileSize) + "% (" + (progress / 1024)
                                 + " / " + (fileSize / 1024) + " KB)."));
                     }
                     remote.flush();
                 }
-                // Closing the ADB output stream signals EOF to the remote base64 process.
-                // Do not close AdbStream a second time; 0.4.1 fixed duplicate stream-close errors.
 
+                // Never invoke Package Manager until the remote file is proven byte-for-byte
+                // identical to the locally validated APK.
+                setInstallUi(true, "Preparando instalación...\\nVerificando integridad del archivo transferido.");
+                String remoteSizeText = shell("wc -c < " + remoteApk).trim();
+                long remoteSize;
+                try {
+                    remoteSize = Long.parseLong(remoteSizeText);
+                } catch (NumberFormatException badSize) {
+                    throw new IOException("No se pudo comprobar el tamaño del APK remoto: " + remoteSizeText, badSize);
+                }
+                if (remoteSize != total) {
+                    throw new IOException("Transferencia incompleta: APK local " + total
+                            + " bytes; APK remoto " + remoteSize + " bytes. No se ejecutó la instalación.");
+                }
+                String remoteDigestOutput = shell("sha256sum " + remoteApk).trim();
+                String remoteDigest = remoteDigestOutput.isEmpty() ? "" : remoteDigestOutput.split("\\s+")[0];
+                if (!apkHash.equalsIgnoreCase(remoteDigest)) {
+                    throw new IOException("El SHA-256 del APK remoto no coincide. Local: " + apkHash
+                            + " / remoto: " + remoteDigest + ". No se ejecutó la instalación.");
+                }
                 setInstallUi(true, "Preparando instalación...\n4/5 Android está instalando el paquete.");
                 String result = shell("pm install -r /data/local/tmp/credixcel-control.apk");
                 if (!result.contains("Success")) {
