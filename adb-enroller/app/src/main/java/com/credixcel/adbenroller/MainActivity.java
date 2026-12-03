@@ -41,7 +41,7 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
     private static final int PICK_APK = 4101;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private EditText server, adminPassword, host, pairingPort, pairingCode, connectPort;
+    private EditText server, adminUsername, adminPassword, host, pairingPort, pairingCode, connectPort;
     private NsdManager nsd;
     private WifiManager.MulticastLock multicastLock;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -93,6 +93,7 @@ public class MainActivity extends Activity {
         discoveryStatus = new TextView(this);
         discoveryStatus.setText("La búsqueda detecta los puertos ADB; el modelo se lee al conectar.");
         root.addView(discoveryStatus);
+        adminUsername = field(root, "Usuario de administrador del panel", "admin");
         adminPassword = field(root, "Contraseña de administrador del panel", "");
         adminPassword.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         Button login = button(root, "Iniciar sesión y preparar enrolamiento nuevo");
@@ -555,13 +556,16 @@ public class MainActivity extends Activity {
     }
 
     private void adminLogin() {
-        final String password = value(adminPassword);
+        // Preserve the password exactly as entered, matching the web panel behavior.
+        final String password = adminPassword.getText().toString();
+        final String username = value(adminUsername);
         serverValue = value(server);
         worker.execute(() -> {
             try {
+                if (username.isEmpty()) throw new IllegalArgumentException("Introduce el usuario de administrador.");
                 if (password.isEmpty()) throw new IllegalArgumentException("Introduce la contraseña de administrador.");
                 JSONObject body = new JSONObject();
-                body.put("username", "admin");
+                body.put("username", username);
                 body.put("password", password);
                 JSONObject response = postJson("/api/admin/login", body, null);
                 adminToken = response.getString("token");
