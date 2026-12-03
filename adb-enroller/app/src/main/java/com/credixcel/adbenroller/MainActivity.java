@@ -524,8 +524,8 @@ public class MainActivity extends Activity {
 
     private void createProductionDevice() throws Exception {
         if (productionDeviceCreated) {
-            log("El registro de este intento ya fue creado.\\nCódigo de enrolamiento: " + productionDeviceCode
-                    + "\\nNo vuelvas a crear otro registro.");
+            log("El registro de este intento ya fue creado.\nCódigo de enrolamiento: " + productionDeviceCode
+                    + "\nNo vuelvas a crear otro registro.");
             return;
         }
         if (adminToken.isEmpty()) throw new IllegalStateException("La sesión del administrador no está activa.");
@@ -534,12 +534,12 @@ public class MainActivity extends Activity {
         String enrollmentCode = response.getString("enrollmentCode");
         productionDeviceCode = enrollmentCode;
         productionDeviceCreated = true;
-        log("DEVICE OWNER VERIFICADO.\\n\\n"
-                + "El nuevo equipo ya fue registrado en el PANEL PRINCIPAL.\\n"
-                + "ID: " + deviceId + "\\n"
-                + "Código de enrolamiento: " + enrollmentCode + "\\n\\n"
+        log("DEVICE OWNER VERIFICADO.\n\n"
+                + "El nuevo equipo ya fue registrado en el PANEL PRINCIPAL.\n"
+                + "ID: " + deviceId + "\n"
+                + "Código de enrolamiento: " + enrollmentCode + "\n\n"
                 + "Abre CREDIXCEL Control en el teléfono y registra este código para vincular "
-                + "el token del equipo. Después podrás asignar cliente, contrato e IMEI desde el panel.\\n\\n"
+                + "el token del equipo. Después podrás asignar cliente, contrato e IMEI desde el panel.\n\n"
                 + "No vuelvas a crear otro registro: este código corresponde a este equipo.");
     }
 
