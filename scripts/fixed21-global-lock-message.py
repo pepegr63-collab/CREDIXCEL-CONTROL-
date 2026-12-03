@@ -148,9 +148,6 @@ import com.credixcel.control.messaging.ACTION_CREDIXCEL_LOCK_MESSAGE_UPDATED""",
         MaterialTheme {""", """    private fun AdminLockScreen() {
         val currentRevision = lockMessageRevision
         MaterialTheme {""", 1)
-    s = s.replace("""                Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {
-                    Text("CREDIXCEL CONTROL""", """                Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {
-                    @Suppress("UNUSED_VARIABLE") val revisionForRecomposition = currentRevision
     s = s.replace('                Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {\n                    Text("CREDIXCEL CONTROL"', '                Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {\n                    @Suppress("UNUSED_VARIABLE") val revisionForRecomposition = currentRevision\n                    Text("CREDIXCEL CONTROL"', 1)
 main.write_text(s)
 
