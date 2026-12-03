@@ -296,11 +296,16 @@ public class MainActivity extends Activity {
     }
 
     private void inspectTarget() throws Exception {
+        log("Inspección ADB: consultando modelo del equipo...");
         String model = shell("getprop ro.product.model").trim();
+        log("Inspección ADB: consultando versión de Android...");
         String version = shell("getprop ro.build.version.release").trim();
+        log("Inspección ADB: comprobando nivel de API...");
         int sdk = Integer.parseInt(shell("getprop ro.build.version.sdk").trim());
         if (sdk < 30) throw new IllegalStateException("El equipo requiere Android 11 o superior para emparejamiento ADB inalámbrico.");
+        log("Inspección ADB: consultando Device Owner...");
         String owners = shell("dpm list-owners").trim();
+        log("Inspección ADB: comprobando instalación de CREDIXCEL...");
         String installed = shell("pm path com.credixcel.control").trim();
         targetModel = model;
         androidVersion = version;
@@ -459,14 +464,28 @@ public class MainActivity extends Activity {
 
     private String shell(String command) throws Exception {
         AdbStream stream = adb.openStream("shell:" + command);
-        // Closing the stream's InputStream also closes its underlying ADB stream.
-        // Do not close AdbStream again: libadb may throw IOExceptionStream close
-        // when the same stream is closed twice.
-        try (InputStream in = stream.openInputStream();
-             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+        // libadb-android 3.1.1 can throw IOException("Stream closed.") after
+        // the peer has delivered the complete short command output and sent CLSE.
+        // Read directly from AdbStream and treat only that exact close as EOF.
+        // Any other I/O exception remains a real failure.
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[4096];
-            int n;
-            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+            while (true) {
+                final int n;
+                try {
+                    n = stream.read(buffer, 0, buffer.length);
+                } catch (IOException e) {
+                    String message = e.getMessage();
+                    if (message != null && (message.equalsIgnoreCase("Stream closed.")
+                            || message.equalsIgnoreCase("Stream closed"))) {
+                        break;
+                    }
+                    throw new IOException("Error leyendo respuesta ADB para '" + command + "': "
+                            + describeException(e), e);
+                }
+                if (n < 0) break;
+                if (n > 0) out.write(buffer, 0, n);
+            }
             return out.toString(StandardCharsets.UTF_8.name());
         }
     }
