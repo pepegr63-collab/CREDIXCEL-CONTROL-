@@ -67,6 +67,22 @@ function validImei(value) {
 
   return sum % 10 === 0;
 }
+const DEFAULT_LOCK_MESSAGE = Object.freeze({
+  title: 'CREDIXCEL CONTROL DISPOSITIVO ADMINISTRADO',
+  body: 'Este equipo tiene una restricción administrativa de CREDIXCEL.',
+  instructions: 'La liberación requiere una orden UNLOCK_DEVICE autenticada desde el panel.'
+});
+
+async function getGlobalLockMessage() {
+  const result = await pool.query("SELECT value FROM global_settings WHERE key='lock_screen_message' LIMIT 1");
+  const value = result.rows[0]?.value || DEFAULT_LOCK_MESSAGE;
+  return {
+    title: String(value.title || DEFAULT_LOCK_MESSAGE.title),
+    body: String(value.body || DEFAULT_LOCK_MESSAGE.body),
+    instructions: String(value.instructions || DEFAULT_LOCK_MESSAGE.instructions)
+  };
+}
+
 async function initDb() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS clients (
@@ -96,6 +112,11 @@ async function initDb() {
       id TEXT PRIMARY KEY, action TEXT NOT NULL, entity TEXT,
       entity_id TEXT, details TEXT, created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS global_settings (
+      key TEXT PRIMARY KEY,
+      value JSONB NOT NULL,
+      updated_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS client_creation_requests (
       request_key TEXT PRIMARY KEY,
       payload_hash TEXT NOT NULL,
@@ -103,6 +124,11 @@ async function initDb() {
       created_at TEXT NOT NULL
     );
   `);
+
+  await pool.query(
+    "INSERT INTO global_settings(key,value,updated_at) VALUES('lock_screen_message',$1::jsonb,$2) ON CONFLICT(key) DO NOTHING",
+    [JSON.stringify(DEFAULT_LOCK_MESSAGE), now()]
+  );
 
   await pool.query(`
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS imei_1 TEXT;
@@ -170,7 +196,13 @@ app.post('/api/device/enroll', async (req, res, next) => {
       [token, deviceName || null, androidId || null, now(), row.id]
     );
     await audit('DEVICE_ENROLLED', 'device', row.id, deviceName || '');
-    res.json({ deviceId: row.id, deviceToken: token, status: row.status, message: row.message || '', uninstallBlocked: Boolean(row.uninstall_blocked) });
+    const lockMessage = await getGlobalLockMessage();
+    res.json({
+      deviceId: row.id, deviceToken: token, status: row.status,
+      message: row.message || '', lockMessage,
+      lockMessageText: [lockMessage.title, lockMessage.body, lockMessage.instructions].join('\\n'),
+      uninstallBlocked: Boolean(row.uninstall_blocked)
+    });
   } catch (e) { next(e); }
 });
 
@@ -304,7 +336,56 @@ app.post('/api/device/sync', async (req, res, next) => {
     const row = result.rows[0];
     if (!row) return res.status(401).json({ error: 'Unauthorized device' });
     await pool.query('UPDATE devices SET updated_at=$1 WHERE id=$2', [now(), deviceId]);
-    res.json({ deviceId: row.id, status: row.status, message: row.message || '', uninstallBlocked: Boolean(row.uninstall_blocked), contractStatus: row.contract_status || 'NONE', updatedAt: row.updated_at });
+    const lockMessage = await getGlobalLockMessage();
+    res.json({
+      deviceId: row.id, status: row.status, message: row.message || '',
+      lockMessage,
+      lockMessageText: [lockMessage.title, lockMessage.body, lockMessage.instructions].join('\\n'),
+      uninstallBlocked: Boolean(row.uninstall_blocked),
+      contractStatus: row.contract_status || 'NONE', updatedAt: row.updated_at
+    });
+  } catch (e) { next(e); }
+});
+
+app.get('/api/admin/lock-message', admin, async (req, res, next) => {
+  try { res.json(await getGlobalLockMessage()); }
+  catch (e) { next(e); }
+});
+
+app.put('/api/admin/lock-message', admin, async (req, res, next) => {
+  try {
+    const input = req.body || {};
+    const value = {
+      title: String(input.title || '').trim(),
+      body: String(input.body || '').trim(),
+      instructions: String(input.instructions || '').trim()
+    };
+    const limits = { title: 120, body: 1000, instructions: 1000 };
+    for (const [field, limit] of Object.entries(limits)) {
+      if (!value[field]) return res.status(400).json({ error: 'El campo ' + field + ' no puede estar vacío.' });
+      if (value[field].length > limit) return res.status(400).json({ error: 'El campo ' + field + ' supera el límite de ' + limit + ' caracteres.' });
+    }
+    await pool.query(
+      `INSERT INTO global_settings(key,value,updated_at)
+       VALUES('lock_screen_message',$1::jsonb,$2)
+       ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_at=EXCLUDED.updated_at`,
+      [JSON.stringify(value), now()]
+    );
+    await audit('GLOBAL_LOCK_MESSAGE_UPDATED', 'settings', 'lock_screen_message');
+    res.json({ saved: true, message: value });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/admin/lock-message/reset', admin, async (req, res, next) => {
+  try {
+    await pool.query(
+      `INSERT INTO global_settings(key,value,updated_at)
+       VALUES('lock_screen_message',$1::jsonb,$2)
+       ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_at=EXCLUDED.updated_at`,
+      [JSON.stringify(DEFAULT_LOCK_MESSAGE), now()]
+    );
+    await audit('GLOBAL_LOCK_MESSAGE_RESET', 'settings', 'lock_screen_message');
+    res.json({ saved: true, message: DEFAULT_LOCK_MESSAGE });
   } catch (e) { next(e); }
 });
 
