@@ -63,6 +63,8 @@ public class MainActivity extends Activity {
     private volatile String sessionTokenValue = "";
     private volatile String adminToken = "";
     private volatile String serverValue = "";
+    private volatile boolean productionDeviceCreated = false;
+    private volatile String productionDeviceCode = "";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -84,7 +86,7 @@ public class MainActivity extends Activity {
         title.setTextSize(23);
         root.addView(title);
 
-        server = field(root, "Servidor HTTPS (entorno de pruebas)", "https://credixcel-adb-test-server-rohl.onrender.com");
+        server = field(root, "Servidor HTTPS del panel principal", "https://credixcel-control-server.onrender.com");
         server.setEnabled(false);
         Button scan = button(root, "Buscar equipos automáticamente en esta Wi-Fi");
         scan.setOnClickListener(v -> discoverDevices());
@@ -280,8 +282,7 @@ public class MainActivity extends Activity {
                 stage = "conexión ADB";
                 if (!adb.connect(ip, adbPort)) throw new IOException("La biblioteca ADB no confirmó la conexión. Comprueba el puerto de depuración actual.");
                 stage = "preparación segura del registro";
-                createNewEnrollmentSession();
-                report("CONNECTED", "", "");
+                // El registro definitivo se crea en el panel principal tras verificar Device Owner.
                 stage = "inspección del equipo";
                 inspectTarget();
             } catch (Exception e) {
@@ -309,7 +310,6 @@ public class MainActivity extends Activity {
         String installed = shell("pm path com.credixcel.control").trim();
         targetModel = model;
         androidVersion = version;
-        report("INSPECTED", model, version);
         log("Conectado al equipo.\nModelo: " + model + "\nAndroid: " + version +
                 "\nDevice Owner actual:\n" + owners + "\n\nCREDIXCEL instalado:\n" +
                 (installed.isEmpty() ? "No" : installed) +
@@ -462,8 +462,7 @@ public class MainActivity extends Activity {
                 if (adb == null || !adb.isConnected()) throw new IllegalStateException("No hay conexión ADB activa.");
                 String owners = shell("dpm list-owners");
                 if (owners.contains("com.credixcel.control")) {
-                    report("VERIFIED", targetModel, androidVersion);
-                    log("CREDIXCEL ya aparece como Device Owner.\n" + owners);
+                    createProductionDevice();
                     return;
                 }
                 String normalized = owners.toLowerCase(java.util.Locale.ROOT);
@@ -478,9 +477,7 @@ public class MainActivity extends Activity {
                 if (!verify.contains("com.credixcel.control")) {
                     throw new IllegalStateException("Android no confirmó CREDIXCEL como propietario.\nComando: " + result + "\nVerificación: " + verify);
                 }
-                report("OWNER_SET", targetModel, androidVersion);
-                report("VERIFIED", targetModel, androidVersion);
-                log("ENROLAMIENTO VERIFICADO.\n" + verify + "\n\nEl equipo ya aparece automáticamente en el panel como ACTIVO y Device Owner confirmado. Agrega allí los datos del cliente y los IMEI.");
+                createProductionDevice();
             } catch (Exception e) {
                 fail("No se pudo establecer/verificar Device Owner: " + e.getMessage());
             }
@@ -515,44 +512,35 @@ public class MainActivity extends Activity {
         }
     }
 
+    // El panel principal no utiliza sesiones internas del servicio de pruebas.
+    // El estado de ADB se mantiene localmente y el dispositivo se registra al verificar Device Owner.
     private void report(String status, String model, String version) throws Exception {
-        String base = serverValue.replaceAll("/+$", "");
-        if (!base.startsWith("https://")) throw new SecurityException("El servidor de enrolamiento debe usar HTTPS.");
-        JSONObject body = new JSONObject();
-        body.put("status", status);
-        body.put("targetModel", model);
-        body.put("androidVersion", version);
-        body.put("apkSha256", apkHash);
-        body.put("result", status);
-        if (sessionIdValue.isEmpty() || sessionTokenValue.isEmpty()) throw new IllegalStateException("No existe una sesión interna de enrolamiento.");
-        HttpURLConnection connection = (HttpURLConnection) new URL(
-                base + "/api/enrollment/sessions/" + sessionIdValue + "/status").openConnection();
-        connection.setRequestMethod("POST");
-        connection.setConnectTimeout(10000);
-        connection.setReadTimeout(10000);
-        connection.setDoOutput(true);
-        connection.setRequestProperty("Authorization", "Bearer " + sessionTokenValue);
-        connection.setRequestProperty("Content-Type", "application/json");
-        try (OutputStream out = connection.getOutputStream()) {
-            out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        // Sin llamada de red: no enviar progreso al servidor de pruebas.
+    }
+
+    private void createNewEnrollmentSession() throws Exception {
+        // No se crea una sesión en el backend de pruebas.
+    }
+
+    private void createProductionDevice() throws Exception {
+        if (productionDeviceCreated) {
+            log("El registro de este intento ya fue creado.\\nCódigo de enrolamiento: " + productionDeviceCode
+                    + "\\nNo vuelvas a crear otro registro.");
+            return;
         }
-        try {
-            int code = connection.getResponseCode();
-            if (code < 200 || code >= 300) {
-                String response = "";
-                InputStream error = connection.getErrorStream();
-                if (error != null) {
-                    try (InputStream in = error; ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
-                        byte[] buffer = new byte[1024]; int count;
-                        while ((count = in.read(buffer)) != -1) bytes.write(buffer, 0, count);
-                        response = bytes.toString(StandardCharsets.UTF_8.name());
-                    } catch (Exception ignored) {}
-                }
-                throw new IOException("Panel HTTP " + code + (response.isEmpty() ? "" : ": " + response));
-            }
-        } finally {
-            connection.disconnect();
-        }
+        if (adminToken.isEmpty()) throw new IllegalStateException("La sesión del administrador no está activa.");
+        JSONObject response = postJson("/api/admin/devices", new JSONObject(), adminToken);
+        String deviceId = response.getString("id");
+        String enrollmentCode = response.getString("enrollmentCode");
+        productionDeviceCode = enrollmentCode;
+        productionDeviceCreated = true;
+        log("DEVICE OWNER VERIFICADO.\\n\\n"
+                + "El nuevo equipo ya fue registrado en el PANEL PRINCIPAL.\\n"
+                + "ID: " + deviceId + "\\n"
+                + "Código de enrolamiento: " + enrollmentCode + "\\n\\n"
+                + "Abre CREDIXCEL Control en el teléfono y registra este código para vincular "
+                + "el token del equipo. Después podrás asignar cliente, contrato e IMEI desde el panel.\\n\\n"
+                + "No vuelvas a crear otro registro: este código corresponde a este equipo.");
     }
 
     private String describeException(Throwable error) {
