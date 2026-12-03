@@ -38,8 +38,8 @@ data class DeviceState(""", 1)
 )""", 1)
 api.write_text(s)
 
-prefs = root / "data/Prefs.kt"
-s = prefs.read_text()
+prefs_file = root / "data/Prefs.kt"
+s = prefs_file.read_text()
 if "var lockMessageTitle:" not in s:
     marker = "    var lastDeviceStatus: String?\n"
     if marker not in s:
@@ -66,7 +66,7 @@ if "var lockMessageTitle:" not in s:
     }
 
 """ + marker, 1)
-prefs.write_text(s)
+prefs_file.write_text(s)
 
 main = root / "MainActivity.kt"
 s = main.read_text()
@@ -108,20 +108,16 @@ if "UPDATE_LOCK_MESSAGE" not in s:
         }
         val commandId = data["commandId"] ?: return""", 1)
     s = s.replace('const val ACTION_CREDIXCEL_COMMAND_PENDING = "com.credixcel.control.COMMAND_PENDING"', 'const val ACTION_CREDIXCEL_COMMAND_PENDING = "com.credixcel.control.COMMAND_PENDING"\nconst val ACTION_CREDIXCEL_LOCK_MESSAGE_UPDATED = "com.credixcel.control.LOCK_MESSAGE_UPDATED"', 1)
-# Keep a single Prefs instance in onMessageReceived; the base service already
-# creates one for command processing, while the new config branch needs it earlier.
-prefs_line = "        val prefs = Prefs(applicationContext)"
-seen_prefs = False
-deduped = []
-for line in s.splitlines():
-    if line == prefs_line:
-        if seen_prefs:
-            continue
-        seen_prefs = True
-    deduped.append(line)
-s = "\n".join(deduped) + "\n"
-if not seen_prefs:
-    raise SystemExit("No se encontró la instancia Prefs en CredixcelMessagingService.kt")
+
+# Guarantee Prefs is declared at method scope immediately after the data map.
+# Remove any prior declarations first so reruns remain idempotent.
+lines = [line for line in s.splitlines() if line != "        val prefs = Prefs(applicationContext)"]
+data_line = "        val data = message.data"
+if lines.count(data_line) != 1:
+    raise SystemExit("Se esperaba una única declaración 'val data = message.data' en onMessageReceived")
+data_index = lines.index(data_line)
+lines.insert(data_index + 1, "        val prefs = Prefs(applicationContext)")
+s = "\n".join(lines) + "\n"
 service.write_text(s)
 
 s = main.read_text()
