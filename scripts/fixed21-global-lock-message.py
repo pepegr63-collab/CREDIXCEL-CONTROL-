@@ -95,6 +95,7 @@ if "UPDATE_LOCK_MESSAGE" not in s:
         val prefs = Prefs(applicationContext)
         if (data["action"] == "UPDATE_LOCK_MESSAGE") {
             val deviceId = prefs.deviceId ?: return
+            if (data["deviceId"] != deviceId) return
             val deviceToken = prefs.token ?: return
             ioScope.launch {
                 runCatching {
