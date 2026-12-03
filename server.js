@@ -73,6 +73,22 @@ const DEFAULT_LOCK_MESSAGE = Object.freeze({
   instructions: 'La liberación requiere una orden UNLOCK_DEVICE autenticada desde el panel.'
 });
 
+async function notifyDevicesGlobalLockMessageChanged() {
+  if (!firebaseMessaging) return { sent: 0, failed: 0 };
+  const result = await pool.query(
+    "SELECT id, fcm_token FROM devices WHERE fcm_token IS NOT NULL AND fcm_token <> ''"
+  );
+  const outcomes = await Promise.allSettled(result.rows.map(device => firebaseMessaging.send({
+    token: device.fcm_token,
+    data: { action: 'UPDATE_LOCK_MESSAGE', deviceId: device.id },
+    android: { priority: 'high' }
+  })));
+  return {
+    sent: outcomes.filter(item => item.status === 'fulfilled').length,
+    failed: outcomes.filter(item => item.status === 'rejected').length
+  };
+}
+
 async function getGlobalLockMessage() {
   const result = await pool.query("SELECT value FROM global_settings WHERE key='lock_screen_message' LIMIT 1");
   const value = result.rows[0]?.value || DEFAULT_LOCK_MESSAGE;
@@ -372,7 +388,8 @@ app.put('/api/admin/lock-message', admin, async (req, res, next) => {
       [JSON.stringify(value), now()]
     );
     await audit('GLOBAL_LOCK_MESSAGE_UPDATED', 'settings', 'lock_screen_message');
-    res.json({ saved: true, message: value });
+    const notifications = await notifyDevicesGlobalLockMessageChanged();
+    res.json({ saved: true, message: value, notifications });
   } catch (e) { next(e); }
 });
 
@@ -385,7 +402,8 @@ app.post('/api/admin/lock-message/reset', admin, async (req, res, next) => {
       [JSON.stringify(DEFAULT_LOCK_MESSAGE), now()]
     );
     await audit('GLOBAL_LOCK_MESSAGE_RESET', 'settings', 'lock_screen_message');
-    res.json({ saved: true, message: DEFAULT_LOCK_MESSAGE });
+    const notifications = await notifyDevicesGlobalLockMessageChanged();
+    res.json({ saved: true, message: DEFAULT_LOCK_MESSAGE, notifications });
   } catch (e) { next(e); }
 });
 
