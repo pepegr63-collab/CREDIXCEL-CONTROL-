@@ -370,11 +370,17 @@ jobs:
           python3 scripts/fixed21-global-lock-message.py "$PROJECT_DIR"
           python3 - "$PROJECT_DIR" <<'PY'
           from pathlib import Path
-          import re
           import sys
           gradle = Path(sys.argv[1]) / "android/app/build.gradle.kts"
           text = gradle.read_text()
-          text, code = re.subn(r'(?m)^(\s*versionCode\s*=\s*)42\s*
+          if "versionCode = 42" not in text or 'versionName = "1.4.1"' not in text:
+              raise SystemExit("No se encontró la versión base 1.4.1 / code 42")
+          text = text.replace("versionCode = 42", "versionCode = 43", 1)
+          text = text.replace('versionName = "1.4.1"', 'versionName = "1.4.2"', 1)
+          gradle.write_text(text)
+          print("PASS: versionName=1.4.2, versionCode=43")
+          PY
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -421,7 +427,7 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='42' versionName='1\\.4\\.1'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='43' versionName='1\\.4\\.2'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK artifact
