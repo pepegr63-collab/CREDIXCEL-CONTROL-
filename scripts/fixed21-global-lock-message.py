@@ -109,15 +109,37 @@ if "UPDATE_LOCK_MESSAGE" not in s:
         val commandId = data["commandId"] ?: return""", 1)
     s = s.replace('const val ACTION_CREDIXCEL_COMMAND_PENDING = "com.credixcel.control.COMMAND_PENDING"', 'const val ACTION_CREDIXCEL_COMMAND_PENDING = "com.credixcel.control.COMMAND_PENDING"\nconst val ACTION_CREDIXCEL_LOCK_MESSAGE_UPDATED = "com.credixcel.control.LOCK_MESSAGE_UPDATED"', 1)
 
-# Guarantee Prefs is declared at method scope immediately after the data map.
-# Remove any prior declarations first so reruns remain idempotent.
-lines = [line for line in s.splitlines() if line != "        val prefs = Prefs(applicationContext)"]
+# Keep Prefs local to each callback. Never deduplicate declarations across methods:
+# onNewToken needs its own instance, and onMessageReceived needs another.
+on_new = "    override fun onNewToken(token: String) {"
+on_message = "    override fun onMessageReceived(message: RemoteMessage) {"
+if on_new not in s or on_message not in s:
+    raise SystemExit("No se encontraron los métodos FCM esperados")
+new_start = s.index(on_new)
+message_start = s.index(on_message)
+new_segment = s[new_start:message_start]
+if "val prefs = Prefs(applicationContext)" not in new_segment:
+    anchor = "        super.onNewToken(token)\n"
+    if anchor not in new_segment:
+        raise SystemExit("No se encontró super.onNewToken(token)")
+    new_segment = new_segment.replace(anchor, anchor + "        val prefs = Prefs(applicationContext)\n", 1)
+    s = s[:new_start] + new_segment + s[message_start:]
+
+message_start = s.index(on_message)
+next_method = s.find("\n    private fun ", message_start)
+if next_method == -1:
+    raise SystemExit("No se encontró el siguiente método después de onMessageReceived")
+message_segment = s[message_start:next_method]
+prefs_line = "        val prefs = Prefs(applicationContext)"
+message_segment = "\n".join(line for line in message_segment.splitlines() if line != prefs_line)
 data_line = "        val data = message.data"
-if lines.count(data_line) != 1:
-    raise SystemExit("Se esperaba una única declaración 'val data = message.data' en onMessageReceived")
-data_index = lines.index(data_line)
-lines.insert(data_index + 1, "        val prefs = Prefs(applicationContext)")
-s = "\n".join(lines) + "\n"
+if message_segment.splitlines().count(data_line) != 1:
+    raise SystemExit("Se esperaba una única línea 'val data = message.data' en onMessageReceived")
+message_lines = message_segment.splitlines()
+data_index = message_lines.index(data_line)
+message_lines.insert(data_index + 1, prefs_line)
+message_segment = "\n".join(message_lines)
+s = s[:message_start] + message_segment + s[next_method:]
 service.write_text(s)
 
 s = main.read_text()
