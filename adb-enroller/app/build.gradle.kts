@@ -10,7 +10,7 @@ android {
         applicationId = "com.credixcel.adbenroller"
         minSdk = 30
         targetSdk = 35
-        versionCode = 7
+        versionCode = 8
         versionName = "0.4.1"
     }
 
