@@ -6,7 +6,7 @@ Android companion application for the CREDIXCEL administrative enrollment workfl
 - Companion: Oppo Reno 10 5G (Android 11+)
 - Target: Cloud Mobile Stratus C8 / Motorola G15 (Android 15)
 - Package: `com.credixcel.adbenroller`
-- Version: `0.4.1` (versionCode 7; development build)
+- Version: `0.4.1` (versionCode 8; development build)
 
 ## Operator steps
 1. Open the admin panel and select **Preparar ADB** for the intended device.
