@@ -518,10 +518,6 @@ public class MainActivity extends Activity {
         // Sin llamada de red: no enviar progreso al servidor de pruebas.
     }
 
-    private void createNewEnrollmentSession() throws Exception {
-        // No se crea una sesión en el backend de pruebas.
-    }
-
     private void createProductionDevice() throws Exception {
         if (productionDeviceCreated) {
             log("El registro de este intento ya fue creado.\nCódigo de enrolamiento: " + productionDeviceCode
