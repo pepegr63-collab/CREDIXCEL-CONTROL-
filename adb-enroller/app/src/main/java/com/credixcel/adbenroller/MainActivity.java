@@ -329,18 +329,29 @@ public class MainActivity extends Activity {
 
     private void installSelectedApk() {
         if (installInProgress) return;
-        if (adb == null || !adb.isConnected()) {
-            log("No se inició la instalación: primero conecta con el equipo por ADB.");
-            return;
-        }
         if (apkUri == null) {
             log("No se inició la instalación: primero selecciona el APK CREDIXCEL 1.4.1.");
             return;
         }
-        setInstallUi(true, "Preparando instalación...\n1/5 Abriendo el APK seleccionado.");
+        setInstallUi(true, "Preparando instalación...\nComprobando y recuperando la conexión ADB.");
         worker.execute(() -> {
             try {
-                if (adb == null || !adb.isConnected()) throw new IllegalStateException("La conexión ADB ya no está activa.");
+                // Android's document picker can pause/recreate the Activity or leave
+                // the ADB transport marked disconnected. Reuse the saved wireless
+                // debugging authorization and reconnect to the current connect port.
+                if (adb == null) adb = CredixcelAdbManager.get(getApplicationContext());
+                if (adb == null || !adb.isConnected()) {
+                    String currentHost = value(host);
+                    String currentPort = value(connectPort);
+                    if (currentHost.isEmpty() || currentPort.isEmpty()) {
+                        throw new IllegalStateException("Falta la IP o el puerto de depuración. Vuelve a conectar por el paso 1.");
+                    }
+                    setInstallUi(true, "La conexión ADB se interrumpió al seleccionar el APK. Reconectando al equipo...");
+                    if (!adb.connect(currentHost, Integer.parseInt(currentPort)) || !adb.isConnected()) {
+                        throw new IllegalStateException("No se pudo recuperar ADB en " + currentHost + ":" + currentPort
+                                + ". Vuelve al paso 1 y conecta usando el puerto actual de Depuración inalámbrica.");
+                    }
+                }
                 File apk = new File(getCacheDir(), "credixcel-control.apk");
                 setInstallUi(true, "Preparando instalación...\n1/5 Leyendo el APK desde el selector de archivos.");
                 long total = 0;
