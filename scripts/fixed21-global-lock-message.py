@@ -107,8 +107,7 @@ if "UPDATE_LOCK_MESSAGE" not in s:
             return
         }
         val commandId = data["commandId"] ?: return""", 1)
-    s = s.replace("""const val ACTION_CREDIXCEL_COMMAND_PENDING = "com.credixcel.control.COMMAND_PENDING""", """const val ACTION_CREDIXCEL_COMMAND_PENDING = "com.credixcel.control.COMMAND_PENDING"
-const val ACTION_CREDIXCEL_LOCK_MESSAGE_UPDATED = "com.credixcel.control.LOCK_MESSAGE_UPDATED"""", 1)
+    s = s.replace('const val ACTION_CREDIXCEL_COMMAND_PENDING = "com.credixcel.control.COMMAND_PENDING"', 'const val ACTION_CREDIXCEL_COMMAND_PENDING = "com.credixcel.control.COMMAND_PENDING"\nconst val ACTION_CREDIXCEL_LOCK_MESSAGE_UPDATED = "com.credixcel.control.LOCK_MESSAGE_UPDATED"', 1)
 service.write_text(s)
 
 s = main.read_text()
