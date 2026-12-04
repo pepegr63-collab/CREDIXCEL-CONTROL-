@@ -90,8 +90,9 @@ try {
   assert.equal(saved.status, 200);
   assert.equal(saved.body.saved, true);
   assert.deepEqual(saved.body.message, customMessage);
-  assert.deepEqual(saved.body.notifications, { sent: 0, failed: 0 },
-    'without Firebase credentials and device tokens, test must not send notifications');
+  assert.deepEqual(saved.body.notifications,
+    { configured: false, targeted: 0, sent: 0, failed: 0 },
+    'without Firebase credentials, the API must report FCM as not configured');
 
   const reloaded = await json('/api/admin/lock-message', { headers: auth });
   assert.deepEqual(reloaded.body, customMessage, 'message must persist in PostgreSQL');
@@ -112,7 +113,8 @@ try {
   assert.deepEqual(sync.body.lockMessage, customMessage,
     'device sync must return the latest global message');
   assert.equal(sync.body.lockMessageText,
-    [customMessage.title, customMessage.body, customMessage.instructions].join('\\n'));
+    [customMessage.title, customMessage.body, customMessage.instructions].join('\n'),
+    'lockMessageText must contain real line breaks, not literal backslash-n characters');
 
   const state = await db.query('SELECT status FROM devices WHERE id=$1', [deviceId]);
   assert.equal(state.rows[0].status, 'ACTIVE',
