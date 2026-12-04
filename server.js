@@ -75,7 +75,9 @@ const DEFAULT_LOCK_MESSAGE = Object.freeze({
 });
 
 async function notifyDevicesGlobalLockMessageChanged() {
-  if (!firebaseMessaging) return { sent: 0, failed: 0 };
+  if (!firebaseMessaging) {
+    return { configured: false, targeted: 0, sent: 0, failed: 0 };
+  }
   const result = await pool.query(
     "SELECT id, fcm_token FROM devices WHERE fcm_token IS NOT NULL AND fcm_token <> ''"
   );
@@ -85,6 +87,8 @@ async function notifyDevicesGlobalLockMessageChanged() {
     android: { priority: 'high' }
   })));
   return {
+    configured: true,
+    targeted: result.rows.length,
     sent: outcomes.filter(item => item.status === 'fulfilled').length,
     failed: outcomes.filter(item => item.status === 'rejected').length
   };
@@ -217,7 +221,7 @@ app.post('/api/device/enroll', async (req, res, next) => {
     res.json({
       deviceId: row.id, deviceToken: token, status: row.status,
       message: row.message || '', lockMessage,
-      lockMessageText: [lockMessage.title, lockMessage.body, lockMessage.instructions].join('\\n'),
+      lockMessageText: [lockMessage.title, lockMessage.body, lockMessage.instructions].join('\n'),
       uninstallBlocked: Boolean(row.uninstall_blocked)
     });
   } catch (e) { next(e); }
@@ -357,7 +361,7 @@ app.post('/api/device/sync', async (req, res, next) => {
     res.json({
       deviceId: row.id, status: row.status, message: row.message || '',
       lockMessage,
-      lockMessageText: [lockMessage.title, lockMessage.body, lockMessage.instructions].join('\\n'),
+      lockMessageText: [lockMessage.title, lockMessage.body, lockMessage.instructions].join('\n'),
       uninstallBlocked: Boolean(row.uninstall_blocked),
       contractStatus: row.contract_status || 'NONE', updatedAt: row.updated_at
     });
