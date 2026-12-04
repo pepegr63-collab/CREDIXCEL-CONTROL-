@@ -21,7 +21,8 @@ if (!process.env.DATABASE_URL || !process.env.ADMIN_SECRET || !process.env.ADMIN
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: { rejectUnauthorized: false }
+  // Render Postgres uses SSL by default; isolated CI PostgreSQL can disable it explicitly.
+  ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false }
 });
 
 let firebaseMessaging = null;
