@@ -42,7 +42,7 @@ async function json(path, options = {}) {
   return { status: response.status, body };
 }
 
-const db = new Client({ connectionString: databaseUrl, ssl: { rejectUnauthorized: false } });
+const db = new Client({ connectionString: databaseUrl });
 let failures = 0;
 try {
   await db.connect();
