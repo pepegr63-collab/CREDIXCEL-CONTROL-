@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import pg from 'pg';
+
+const { Client } = pg;
+const port = Number(process.env.TEST_PORT || 3188);
+const baseUrl = `http://127.0.0.1:${port}`;
+const databaseUrl = process.env.DATABASE_URL;
+const adminSecret = process.env.ADMIN_SECRET;
+const adminPassword = process.env.ADMIN_PASSWORD;
+if (!databaseUrl || !adminSecret || !adminPassword) {
+  throw new Error('DATABASE_URL, ADMIN_SECRET and ADMIN_PASSWORD are required');
+}
+
+const server = spawn(process.execPath, ['server.js'], {
+  env: { ...process.env, PORT: String(port) },
+  stdio: ['ignore', 'pipe', 'pipe']
+});
+let serverOutput = '';
+server.stdout.on('data', chunk => { serverOutput += chunk.toString(); });
+server.stderr.on('data', chunk => { serverOutput += chunk.toString(); });
+
+async function waitForServer() {
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    if (server.exitCode !== null) throw new Error(`Server exited early:\n${serverOutput}`);
+    try {
+      const response = await fetch(`${baseUrl}/health`);
+      if (response.ok) return;
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 400));
+  }
+  throw new Error(`Server did not become healthy:\n${serverOutput}`);
+}
+
+async function json(path, options = {}) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    ...options,
+    headers: { 'content-type': 'application/json', ...(options.headers || {}) }
+  });
+  const body = await response.json();
+  return { status: response.status, body };
+}
+
+const db = new Client({ connectionString: databaseUrl, ssl: { rejectUnauthorized: false } });
+let failures = 0;
+try {
+  await db.connect();
+  await waitForServer();
+
+  const unauthorized = await json('/api/admin/lock-message');
+  assert.equal(unauthorized.status, 401, 'admin endpoint must reject requests without JWT');
+
+  const login = await json('/api/admin/login', {
+    method: 'POST',
+    body: JSON.stringify({ username: 'admin', password: adminPassword })
+  });
+  assert.equal(login.status, 200, 'admin login should succeed');
+  assert.ok(login.body.token, 'login should return JWT');
+  const auth = { authorization: `Bearer ${login.body.token}` };
+
+  const defaults = await json('/api/admin/lock-message', { headers: auth });
+  assert.equal(defaults.status, 200);
+  assert.deepEqual(defaults.body, {
+    title: 'CREDIXCEL CONTROL DISPOSITIVO ADMINISTRADO',
+    body: 'Este equipo tiene una restricción administrativa de CREDIXCEL.',
+    instructions: 'La liberación requiere una orden UNLOCK_DEVICE autenticada desde el panel.'
+  }, 'fresh database should return the documented default message');
+
+  const invalid = await json('/api/admin/lock-message', {
+    method: 'PUT', headers: auth,
+    body: JSON.stringify({ title: '', body: 'Mensaje', instructions: 'Instrucciones' })
+  });
+  assert.equal(invalid.status, 400, 'empty fields must be rejected');
+
+  const tooLong = await json('/api/admin/lock-message', {
+    method: 'PUT', headers: auth,
+    body: JSON.stringify({ title: 'T'.repeat(121), body: 'Mensaje', instructions: 'Instrucciones' })
+  });
+  assert.equal(tooLong.status, 400, 'title length limit must be enforced');
+
+  const customMessage = {
+    title: 'AVISO DE PRUEBA',
+    body: 'Mensaje temporal de integración.',
+    instructions: 'No ejecutar acciones de bloqueo ni liberación.'
+  };
+  const saved = await json('/api/admin/lock-message', {
+    method: 'PUT', headers: auth, body: JSON.stringify(customMessage)
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.saved, true);
+  assert.deepEqual(saved.body.message, customMessage);
+  assert.deepEqual(saved.body.notifications, { sent: 0, failed: 0 },
+    'without Firebase credentials and device tokens, test must not send notifications');
+
+  const reloaded = await json('/api/admin/lock-message', { headers: auth });
+  assert.deepEqual(reloaded.body, customMessage, 'message must persist in PostgreSQL');
+
+  const deviceId = 'ci-lock-message-device';
+  const deviceToken = 'ci-device-auth-token';
+  await db.query(
+    `INSERT INTO devices(id,enrollment_code,device_token,device_name,status,updated_at)
+     VALUES($1,$2,$3,$4,'ACTIVE',NOW()::text)`,
+    [deviceId, 'CI-ONLY-CODE', deviceToken, 'CI synthetic device']
+  );
+  const sync = await json('/api/device/sync', {
+    method: 'POST',
+    body: JSON.stringify({ deviceId, deviceToken })
+  });
+  assert.equal(sync.status, 200);
+  assert.equal(sync.body.status, 'ACTIVE');
+  assert.deepEqual(sync.body.lockMessage, customMessage,
+    'device sync must return the latest global message');
+  assert.equal(sync.body.lockMessageText,
+    [customMessage.title, customMessage.body, customMessage.instructions].join('\\n'));
+
+  const state = await db.query('SELECT status FROM devices WHERE id=$1', [deviceId]);
+  assert.equal(state.rows[0].status, 'ACTIVE',
+    'updating global message must not change device lock state');
+  const commands = await db.query('SELECT COUNT(*)::int AS count FROM device_commands WHERE device_id=$1', [deviceId]);
+  assert.equal(commands.rows[0].count, 0,
+    'global message update must not create LOCK_DEVICE or UNLOCK_DEVICE commands');
+
+  const reset = await json('/api/admin/lock-message/reset', {
+    method: 'POST', headers: auth, body: '{}'
+  });
+  assert.equal(reset.status, 200);
+  assert.equal(reset.body.saved, true);
+  assert.deepEqual(reset.body.message, defaults.body,
+    'reset must restore documented defaults');
+  const afterReset = await json('/api/admin/lock-message', { headers: auth });
+  assert.deepEqual(afterReset.body, defaults.body, 'reset must persist defaults');
+
+  const finalState = await db.query('SELECT status FROM devices WHERE id=$1', [deviceId]);
+  assert.equal(finalState.rows[0].status, 'ACTIVE',
+    'reset must not change device lock state');
+  console.log('PASS: PostgreSQL initialization, admin auth, defaults, validation, save/read persistence, device sync, no lock/unlock side effects, and reset.');
+} catch (error) {
+  failures++;
+  console.error(error);
+  console.error(serverOutput);
+} finally {
+  await db.end().catch(() => {});
+  server.kill('SIGTERM');
+  await new Promise(resolve => {
+    if (server.exitCode !== null) return resolve();
+    const timer = setTimeout(resolve, 3000);
+    server.once('exit', () => { clearTimeout(timer); resolve(); });
+  });
+}
+if (failures) process.exit(1);
