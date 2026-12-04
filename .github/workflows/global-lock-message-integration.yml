@@ -43,6 +43,7 @@ jobs:
           --health-retries 12
     env:
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/credixcel_test
+      DATABASE_SSL: 'false'
       ADMIN_SECRET: ci-only-secret-not-used-outside-this-job
       ADMIN_PASSWORD: ci-only-password-not-used-outside-this-job
       PORT: 3188
