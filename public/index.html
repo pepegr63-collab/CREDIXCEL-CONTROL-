@@ -186,7 +186,7 @@ function getLockMessageFormValue() {
 function renderLockMessagePreview() {
   const value = getLockMessageFormValue();
   document.getElementById('lockMessagePreview').textContent =
-    [value.title, value.body, value.instructions].filter(Boolean).join('\\n\\n');
+    [value.title, value.body, value.instructions].filter(Boolean).join('\n\n');
 }
 
 async function loadLockMessage() {
@@ -220,9 +220,15 @@ async function saveLockMessage() {
       method: 'PUT',
       body: JSON.stringify(value)
     });
-    status.textContent = result.saved
-      ? 'Mensaje global guardado. Los equipos recibirán la configuración en su próxima sincronización.'
-      : 'El servidor no confirmó el guardado.';
+    if (!result.saved) {
+      status.textContent = 'El servidor no confirmó el guardado.';
+    } else if (!result.notifications?.configured) {
+      status.textContent = 'Mensaje guardado. FCM no está configurado; los equipos actualizarán el mensaje al sincronizar.';
+    } else {
+      const n = result.notifications;
+      status.textContent = 'Mensaje guardado. FCM: ' + n.sent + ' notificación(es) enviada(s) de ' +
+        n.targeted + ' equipo(s) con token; fallidas: ' + n.failed + '.';
+    }
   } catch(e) {
     status.textContent = 'No se pudo guardar: ' + e.message;
   } finally {
@@ -243,7 +249,13 @@ async function resetLockMessage() {
     document.getElementById('lockMessageBody').value = result.message.body;
     document.getElementById('lockMessageInstructions').value = result.message.instructions;
     renderLockMessagePreview();
-    status.textContent = 'Mensaje predeterminado restaurado para todos los dispositivos.';
+    if (!result.notifications?.configured) {
+      status.textContent = 'Mensaje predeterminado restaurado. FCM no está configurado; los equipos actualizarán al sincronizar.';
+    } else {
+      const n = result.notifications;
+      status.textContent = 'Mensaje predeterminado restaurado. FCM: ' + n.sent + ' notificación(es) enviada(s) de ' +
+        n.targeted + ' equipo(s) con token; fallidas: ' + n.failed + '.';
+    }
   } catch(e) {
     status.textContent = 'No se pudo restaurar: ' + e.message;
   }
@@ -699,7 +711,7 @@ async function loadContracts() {
             (c.enrollment_code ? ' · Código: ' + c.enrollment_code : ''),
           'Monto total: ' + Number(c.total_amount || 0).toFixed(2),
           'Pago mensual: ' + Number(c.monthly_amount || 0).toFixed(2)
-        ].join('\\n')).join('\\n\\n')
+        ].join('\\n')).join('\n\n')
       : 'No hay contratos registrados.';
   } catch(e) {
     root.textContent = 'No se pudieron consultar los contratos: ' + e.message;
@@ -752,7 +764,7 @@ async function loadAudit() {
       'Entidad: ' + (event.entity || ''),
       'ID de entidad: ' + (event.entity_id || ''),
       'Detalles: ' + (event.details || '')
-    ].join('\\n')).join('\\n\\n');
+    ].join('\\n')).join('\n\n');
   } catch (e) {
     root.textContent = 'No se pudo consultar la auditoría: ' + e.message;
   }
