@@ -541,7 +541,6 @@ app.post('/api/admin/devices/:id/lock', admin, async (req, res, next) => {
     );
     const device = found.rows[0];
     if (!device) return res.status(404).json({ error: 'Equipo no encontrado.' });
-    if (!device.fcm_token) return res.status(409).json({ error: 'El equipo todavía no ha registrado su token FCM. Abre la aplicación y sincroniza.' });
     if (!['ACTIVE', 'PAYMENT_DUE'].includes(device.status)) {
       return res.status(409).json({ error: 'El equipo no está en un estado que permita esta orden.' });
     }
