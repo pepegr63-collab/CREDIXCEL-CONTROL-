@@ -16,7 +16,8 @@ if "data class LockMessage(" not in s:
 data class LockMessage(
     val title: String,
     val body: String,
-    val instructions: String
+    val instructions: String,
+    val screenTitle: String = "CREDIXCEL CONTROL"
 )
 
 @Serializable
@@ -44,7 +45,11 @@ if "var lockMessageTitle:" not in s:
     marker = "    var lastDeviceStatus: String?\n"
     if marker not in s:
         raise SystemExit("No se encontró lastDeviceStatus en Prefs.kt")
-    s = s.replace(marker, """    var lockMessageTitle: String
+    s = s.replace(marker, """    var lockScreenHeader: String
+        get() = p.getString("lock_screen_header", "CREDIXCEL CONTROL") ?: "CREDIXCEL CONTROL"
+        set(value) { p.edit().putString("lock_screen_header", value).apply() }
+
+    var lockMessageTitle: String
         get() = p.getString("lock_message_title", "CREDIXCEL CONTROL DISPOSITIVO ADMINISTRADO")
             ?: "CREDIXCEL CONTROL DISPOSITIVO ADMINISTRADO"
         set(value) { p.edit().putString("lock_message_title", value).apply() }
@@ -60,6 +65,7 @@ if "var lockMessageTitle:" not in s:
         set(value) { p.edit().putString("lock_message_instructions", value).apply() }
 
     fun saveLockMessage(value: com.credixcel.control.network.LockMessage) {
+        lockScreenHeader = value.screenTitle
         lockMessageTitle = value.title
         lockMessageBody = value.body
         lockMessageInstructions = value.instructions
@@ -180,7 +186,7 @@ import com.credixcel.control.messaging.ACTION_CREDIXCEL_LOCK_MESSAGE_UPDATED""",
         MaterialTheme {""", """    private fun AdminLockScreen() {
         val currentRevision = lockMessageRevision
         MaterialTheme {""", 1)
-    s = s.replace('                Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {\n                    Text("CREDIXCEL CONTROL"', '                Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {\n                    @Suppress("UNUSED_VARIABLE") val revisionForRecomposition = currentRevision\n                    Text("CREDIXCEL CONTROL"', 1)
+    s = s.replace('                Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {\n                    Text(prefs.lockScreenHeader', '                Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {\n                    @Suppress("UNUSED_VARIABLE") val revisionForRecomposition = currentRevision\n                    Text("CREDIXCEL CONTROL"', 1)
 main.write_text(s)
 
 print("Global lock message Android integration applied.")
