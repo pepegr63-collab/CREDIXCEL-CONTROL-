@@ -223,7 +223,7 @@ app.post('/api/device/enroll', async (req, res, next) => {
     res.json({
       deviceId: row.id, deviceToken: token, status: row.status,
       message: row.message || '', lockMessage,
-      lockMessageText: [lockMessage.title, lockMessage.body, lockMessage.instructions].join('\n'),
+      lockMessageText: [lockMessage.screenTitle, lockMessage.title, lockMessage.body, lockMessage.instructions].join('\n'),
       uninstallBlocked: Boolean(row.uninstall_blocked)
     });
   } catch (e) { next(e); }
@@ -363,7 +363,7 @@ app.post('/api/device/sync', async (req, res, next) => {
     res.json({
       deviceId: row.id, status: row.status, message: row.message || '',
       lockMessage,
-      lockMessageText: [lockMessage.title, lockMessage.body, lockMessage.instructions].join('\n'),
+      lockMessageText: [lockMessage.screenTitle, lockMessage.title, lockMessage.body, lockMessage.instructions].join('\n'),
       uninstallBlocked: Boolean(row.uninstall_blocked),
       contractStatus: row.contract_status || 'NONE', updatedAt: row.updated_at
     });
