@@ -83,6 +83,15 @@ s = s.replace("""                    Text("DISPOSITIVO ADMINISTRADO", style = Ma
                     Text(prefs.lockMessageInstructions, modifier = Modifier.padding(top = 12.dp))""", 1)
 if "prefs.lockMessageTitle" not in s:
     raise SystemExit("No se pudo conectar el mensaje a AdminLockScreen")
+# fixed12-managed-screen.py creates this header as a hard-coded literal.
+# Replace that exact generated line and fail the build if it is not found.
+hardcoded_header = 'Text("CREDIXCEL CONTROL", style = MaterialTheme.typography.headlineMedium)'
+editable_header = 'Text(prefs.lockScreenHeader, style = MaterialTheme.typography.headlineMedium)'
+if hardcoded_header in s:
+    s = s.replace(hardcoded_header, editable_header, 1)
+elif editable_header not in s:
+    raise SystemExit("No se encontró el encabezado real de AdminLockScreen para hacerlo editable")
+
 s = s.replace("""                                    prefs.token = response.deviceToken
                                     deviceId = response.deviceId""", """                                    prefs.token = response.deviceToken
                                     response.lockMessage?.let { prefs.saveLockMessage(it) }
