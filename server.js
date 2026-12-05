@@ -447,8 +447,20 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
           ORDER BY cmd.created_at DESC, cmd.id DESC
           LIMIT 1
         )='LOCK_DEVICE'
-      ) AS unlock_ready
+      ) AS unlock_ready,
+      pending.id AS pending_command_id,
+      pending.action AS pending_command_action,
+      pending.status AS pending_command_status
       FROM devices d
+      LEFT JOIN LATERAL (
+        SELECT id, action, status
+        FROM device_commands
+        WHERE device_id=d.id
+          AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
+          AND status IN ('SENT','PROCESSING')
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+      ) pending ON TRUE
       LEFT JOIN LATERAL (
         SELECT id, client_id, status
         FROM contracts
@@ -523,18 +535,31 @@ app.put('/api/admin/devices/:id/imei', admin, async (req, res, next) => {
 
 app.post('/api/admin/devices/:id/lock', admin, async (req, res, next) => {
   try {
-    if (!firebaseMessaging) {
-      return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado en el servidor.' });
-    }
     const found = await pool.query(
       'SELECT id, status, fcm_token FROM devices WHERE id=$1',
       [req.params.id]
     );
     const device = found.rows[0];
     if (!device) return res.status(404).json({ error: 'Equipo no encontrado.' });
-    if (!device.fcm_token) return res.status(409).json({ error: 'El equipo todavía no ha registrado su token FCM. Abre la aplicación y sincroniza.' });
     if (!['ACTIVE', 'PAYMENT_DUE'].includes(device.status)) {
       return res.status(409).json({ error: 'El equipo no está en un estado que permita esta orden.' });
+    }
+    const pendingCommand = await pool.query(
+      `SELECT id FROM device_commands
+       WHERE device_id=$1
+         AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
+         AND status IN ('SENT','PROCESSING')
+       LIMIT 1`,
+      [device.id]
+    );
+    if (pendingCommand.rowCount) {
+      return res.status(409).json({ error: 'Ya existe una orden de bloqueo o liberación pendiente. Espera la confirmación del equipo antes de enviar otra.' });
+    }
+    if (!device.fcm_token) {
+      return res.status(409).json({ error: 'El equipo todavía no ha registrado su token FCM. Abre la aplicación y sincroniza.' });
+    }
+    if (!firebaseMessaging) {
+      return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado en el servidor.' });
     }
 
     const commandId = id();
@@ -563,9 +588,6 @@ app.post('/api/admin/devices/:id/lock', admin, async (req, res, next) => {
 
 app.post('/api/admin/devices/:id/unlock', admin, async (req, res, next) => {
   try {
-    if (!firebaseMessaging) {
-      return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado en el servidor.' });
-    }
     const found = await pool.query(
       'SELECT id, status, fcm_token FROM devices WHERE id=$1',
       [req.params.id]
@@ -611,6 +633,9 @@ app.post('/api/admin/devices/:id/unlock', admin, async (req, res, next) => {
     );
     if (pendingCommand.rowCount) {
       return res.status(409).json({ error: 'Ya existe una orden de bloqueo o liberación pendiente para este equipo.' });
+    }
+    if (!firebaseMessaging) {
+      return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado en el servidor.' });
     }
 
     const commandId = id();

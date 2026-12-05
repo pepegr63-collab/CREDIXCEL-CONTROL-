@@ -125,6 +125,52 @@ try {
   assert.equal(commands.rows[0].count, 0,
     'global message update must not create LOCK_DEVICE or UNLOCK_DEVICE commands');
 
+  await db.query(
+    `INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at)
+     VALUES('ci-pending-lock', $1, 'LOCK_DEVICE', 'SENT', NOW()::text, NOW()::text)`,
+    [deviceId]
+  );
+  const pendingList = await json('/api/admin/devices', { headers: auth });
+  assert.equal(pendingList.status, 200);
+  const pendingDevice = pendingList.body.find(device => device.id === deviceId);
+  assert.equal(pendingDevice.pending_command_action, 'LOCK_DEVICE',
+    'panel device list must expose a lock command that is waiting for the device');
+  assert.equal(pendingDevice.pending_command_status, 'SENT',
+    'panel must distinguish sent-but-unconfirmed from a confirmed lock');
+  const duplicateLock = await json(`/api/admin/devices/${deviceId}/lock`, {
+    method: 'POST', headers: auth, body: '{}'
+  });
+  assert.equal(duplicateLock.status, 409,
+    'server must reject duplicate lock commands while an offline command is pending');
+  assert.match(duplicateLock.body.error, /orden.*pendiente/i);
+
+  await db.query(
+    "UPDATE device_commands SET status='EXECUTED' WHERE id='ci-pending-lock'"
+  );
+  await db.query("UPDATE devices SET status='LOCKED' WHERE id=$1", [deviceId]);
+  await db.query(
+    `INSERT INTO clients(id,name,created_at) VALUES('ci-lock-client','CI lock client',NOW()::text)`
+  );
+  await db.query(
+    `INSERT INTO contracts(id,client_id,device_id,status,created_at)
+     VALUES('ci-lock-contract','ci-lock-client',$1,'ACTIVE',NOW()::text)`,
+    [deviceId]
+  );
+  const confirmedList = await json('/api/admin/devices', { headers: auth });
+  const confirmedDevice = confirmedList.body.find(device => device.id === deviceId);
+  assert.equal(confirmedDevice.unlock_ready, true,
+    'panel must enable unlock only after a confirmed lock and ACTIVE contract');
+
+  await db.query(
+    `INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at)
+     VALUES('ci-pending-unlock', $1, 'UNLOCK_DEVICE', 'SENT', NOW()::text, NOW()::text)`,
+    [deviceId]
+  );
+  const pendingUnlockList = await json('/api/admin/devices', { headers: auth });
+  const pendingUnlockDevice = pendingUnlockList.body.find(device => device.id === deviceId);
+  assert.equal(pendingUnlockDevice.pending_command_action, 'UNLOCK_DEVICE',
+    'panel device list must expose a pending unlock so it can disable duplicate requests');
+
   const reset = await json('/api/admin/lock-message/reset', {
     method: 'POST', headers: auth, body: '{}'
   });
@@ -136,8 +182,8 @@ try {
   assert.deepEqual(afterReset.body, defaults.body, 'reset must persist defaults');
 
   const finalState = await db.query('SELECT status FROM devices WHERE id=$1', [deviceId]);
-  assert.equal(finalState.rows[0].status, 'ACTIVE',
-    'reset must not change device lock state');
+  assert.equal(finalState.rows[0].status, 'LOCKED',
+    'reset must not change the previously confirmed device lock state');
   console.log('PASS: PostgreSQL initialization, admin auth, defaults, validation, save/read persistence, device sync, no lock/unlock side effects, and reset.');
 } catch (error) {
   failures++;
