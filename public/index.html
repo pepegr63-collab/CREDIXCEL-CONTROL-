@@ -49,7 +49,9 @@
     <section id="globalLockMessageSection">
       <h2>Personalización del mensaje de bloqueo</h2>
       <p>Este mensaje será común para todos los dispositivos CREDIXCEL. Los cambios no alteran las reglas de bloqueo ni de liberación.</p>
-      <label for="lockMessageTitle">Título</label>
+      <label for="lockMessageScreenTitle">Encabezado de pantalla</label>
+      <input id="lockMessageScreenTitle" maxlength="80">
+      <label for="lockMessageTitle">Título del mensaje</label>
       <input id="lockMessageTitle" maxlength="120">
       <label for="lockMessageBody">Mensaje principal</label>
       <textarea id="lockMessageBody" maxlength="1000"></textarea>
@@ -177,6 +179,7 @@ async function loadDashboard() {
 }
 function getLockMessageFormValue() {
   return {
+    screenTitle: document.getElementById('lockMessageScreenTitle').value.trim(),
     title: document.getElementById('lockMessageTitle').value.trim(),
     body: document.getElementById('lockMessageBody').value.trim(),
     instructions: document.getElementById('lockMessageInstructions').value.trim()
@@ -186,7 +189,7 @@ function getLockMessageFormValue() {
 function renderLockMessagePreview() {
   const value = getLockMessageFormValue();
   document.getElementById('lockMessagePreview').textContent =
-    [value.title, value.body, value.instructions].filter(Boolean).join('\n\n');
+    [value.screenTitle, value.title, value.body, value.instructions].filter(Boolean).join('\n\n');
 }
 
 async function loadLockMessage() {
@@ -194,6 +197,7 @@ async function loadLockMessage() {
   status.textContent = 'Cargando configuración global...';
   try {
     const value = await api('/api/admin/lock-message');
+    document.getElementById('lockMessageScreenTitle').value = value.screenTitle || 'CREDIXCEL CONTROL';
     document.getElementById('lockMessageTitle').value = value.title || '';
     document.getElementById('lockMessageBody').value = value.body || '';
     document.getElementById('lockMessageInstructions').value = value.instructions || '';
@@ -208,8 +212,8 @@ async function saveLockMessage() {
   const button = document.getElementById('saveLockMessageButton');
   const status = document.getElementById('lockMessageStatus');
   const value = getLockMessageFormValue();
-  if (!value.title || !value.body || !value.instructions) {
-    status.textContent = 'Completa los tres campos antes de guardar.';
+  if (!value.screenTitle || !value.title || !value.body || !value.instructions) {
+    status.textContent = 'Completa los cuatro campos antes de guardar.';
     return;
   }
   if (!confirm('Guardar este mensaje global para todos los dispositivos CREDIXCEL?')) return;
@@ -245,6 +249,7 @@ async function resetLockMessage() {
       method: 'POST',
       body: '{}'
     });
+    document.getElementById('lockMessageScreenTitle').value = result.message.screenTitle;
     document.getElementById('lockMessageTitle').value = result.message.title;
     document.getElementById('lockMessageBody').value = result.message.body;
     document.getElementById('lockMessageInstructions').value = result.message.instructions;
@@ -262,7 +267,7 @@ async function resetLockMessage() {
 }
 
 document.addEventListener('input', event => {
-  if (['lockMessageTitle','lockMessageBody','lockMessageInstructions'].includes(event.target.id)) {
+  if (['lockMessageScreenTitle','lockMessageTitle','lockMessageBody','lockMessageInstructions'].includes(event.target.id)) {
     renderLockMessagePreview();
   }
 });
