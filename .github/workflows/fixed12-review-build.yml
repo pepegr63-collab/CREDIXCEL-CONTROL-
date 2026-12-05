@@ -1,4 +1,4 @@
-name: CREDIXCEL isolated kiosk 1.4.1 release build
+name: CREDIXCEL isolated kiosk 1.4.2 global lock message build
 
 on:
   workflow_dispatch:
@@ -18,6 +18,7 @@ on:
       - fix/1.3.9-offline-boot-recovery
       - fix/1.4.0-verified-boot-home
       - fix/1.4.1-locktask-home-decoupling
+      - feature/global-lock-screen-message-android
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -34,6 +35,7 @@ on:
       - 'scripts/fixed18-offline-home-recovery.py'
       - 'scripts/fixed19-verified-home-boot.py'
       - 'scripts/fixed20-locktask-home-decoupling.py'
+      - 'scripts/fixed21-global-lock-message.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
@@ -361,6 +363,24 @@ jobs:
           set -euo pipefail
           python3 scripts/fixed12-recovery-unlock.py "$PROJECT_DIR"
 
+      - name: Add editable CREDIXCEL screen header (1.4.4)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed21-global-lock-message.py "$PROJECT_DIR"
+          python3 - "$PROJECT_DIR" <<'PY'
+          from pathlib import Path
+          import sys
+          gradle = Path(sys.argv[1]) / "android/app/build.gradle.kts"
+          text = gradle.read_text()
+          if "versionCode = 42" not in text or 'versionName = "1.4.1"' not in text:
+              raise SystemExit("No se encontró la versión base 1.4.1 / code 42")
+          text = text.replace("versionCode = 42", "versionCode = 45", 1)
+          text = text.replace('versionName = "1.4.1"', 'versionName = "1.4.4"', 1)
+          gradle.write_text(text)
+          print("PASS: versionName=1.4.4, versionCode=45")
+          PY
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -407,13 +427,12 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='42' versionName='1\\.4\\.1'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='45' versionName='1\\.4\\.4'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.1
+          name: CREDIXCEL-Control-1.4.4
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
-# Trigger build for background lock review
