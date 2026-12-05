@@ -132,6 +132,7 @@ let editingClientId = null;
 let activeClientRows = [];
 let devicesRefreshInFlight = false;
 let devicesRefreshTimer = null;
+let lastDevicesRenderKey = '';
 async function api(url, options={}) {
   const response = await fetch(url, {
     ...options,
@@ -296,6 +297,16 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
   try {
     const list = await api('/api/admin/devices');
     const root = document.getElementById('devices');
+    const renderKey = JSON.stringify(list.map(d => [
+      d.id, d.device_name, d.status, d.fcm_registered, d.client_name, d.client_id,
+      d.enrollment_code, d.imei_1, d.imei_2, d.contract_status, d.unlock_ready,
+      d.pending_command_id, d.pending_command_action, d.pending_command_status
+    ]));
+    if (renderKey === lastDevicesRenderKey) {
+      if (refreshContractOptions) await loadContractOptions();
+      return;
+    }
+    lastDevicesRenderKey = renderKey;
     root.replaceChildren();
 
     if (!list.length) {
