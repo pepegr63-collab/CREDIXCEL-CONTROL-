@@ -182,8 +182,8 @@ try {
   assert.deepEqual(afterReset.body, defaults.body, 'reset must persist defaults');
 
   const finalState = await db.query('SELECT status FROM devices WHERE id=$1', [deviceId]);
-  assert.equal(finalState.rows[0].status, 'ACTIVE',
-    'reset must not change device lock state');
+  assert.equal(finalState.rows[0].status, 'LOCKED',
+    'reset must not change the previously confirmed device lock state');
   console.log('PASS: PostgreSQL initialization, admin auth, defaults, validation, save/read persistence, device sync, no lock/unlock side effects, and reset.');
 } catch (error) {
   failures++;
