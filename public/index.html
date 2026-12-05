@@ -327,12 +327,12 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       const pendingAction = ['SENT', 'PROCESSING'].includes(d.pending_command_status)
         ? d.pending_command_action
         : '';
-      const pendingLabel = pendingAction === 'LOCK_DEVICE'
-        ? ' · Bloqueo pendiente de conexión/confirmación'
+      const displayedStatus = pendingAction === 'LOCK_DEVICE'
+        ? 'BLOQUEO PENDIENTE'
         : pendingAction === 'UNLOCK_DEVICE'
-          ? ' · Liberación pendiente de conexión/confirmación'
-          : '';
-      info.textContent = `Estado: ${d.status}${pendingLabel} · Firebase: ${d.fcm_registered ? 'Token registrado' : 'Pendiente'} · Cliente: ${clientLabel} · Código: ${d.enrollment_code}`;
+          ? 'LIBERACIÓN PENDIENTE'
+          : d.status;
+      info.textContent = `Estado: ${displayedStatus} · Firebase: ${d.fcm_registered ? 'Token registrado' : 'Pendiente'} · Cliente: ${clientLabel} · Código: ${d.enrollment_code}`;
 
       const pingButton = document.createElement('button');
       pingButton.textContent = 'Probar conexión FCM (PING)';
