@@ -62,6 +62,7 @@ try {
   const defaults = await json('/api/admin/lock-message', { headers: auth });
   assert.equal(defaults.status, 200);
   assert.deepEqual(defaults.body, {
+    screenTitle: 'CREDIXCEL CONTROL',
     title: 'CREDIXCEL CONTROL DISPOSITIVO ADMINISTRADO',
     body: 'Este equipo tiene una restricción administrativa de CREDIXCEL.',
     instructions: 'La liberación requiere una orden UNLOCK_DEVICE autenticada desde el panel.'
@@ -69,17 +70,18 @@ try {
 
   const invalid = await json('/api/admin/lock-message', {
     method: 'PUT', headers: auth,
-    body: JSON.stringify({ title: '', body: 'Mensaje', instructions: 'Instrucciones' })
+    body: JSON.stringify({ screenTitle: 'CREDIXCEL CONTROL', title: '', body: 'Mensaje', instructions: 'Instrucciones' })
   });
   assert.equal(invalid.status, 400, 'empty fields must be rejected');
 
   const tooLong = await json('/api/admin/lock-message', {
     method: 'PUT', headers: auth,
-    body: JSON.stringify({ title: 'T'.repeat(121), body: 'Mensaje', instructions: 'Instrucciones' })
+    body: JSON.stringify({ screenTitle: 'CREDIXCEL CONTROL', title: 'T'.repeat(121), body: 'Mensaje', instructions: 'Instrucciones' })
   });
   assert.equal(tooLong.status, 400, 'title length limit must be enforced');
 
   const customMessage = {
+    screenTitle: 'ENCABEZADO EDITABLE DE PRUEBA',
     title: 'AVISO DE PRUEBA',
     body: 'Mensaje temporal de integración.',
     instructions: 'No ejecutar acciones de bloqueo ni liberación.'
@@ -113,7 +115,7 @@ try {
   assert.deepEqual(sync.body.lockMessage, customMessage,
     'device sync must return the latest global message');
   assert.equal(sync.body.lockMessageText,
-    [customMessage.title, customMessage.body, customMessage.instructions].join('\n'),
+    [customMessage.screenTitle, customMessage.title, customMessage.body, customMessage.instructions].join('\n'),
     'lockMessageText must contain real line breaks, not literal backslash-n characters');
 
   const state = await db.query('SELECT status FROM devices WHERE id=$1', [deviceId]);
