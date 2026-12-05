@@ -69,6 +69,7 @@ function validImei(value) {
   return sum % 10 === 0;
 }
 const DEFAULT_LOCK_MESSAGE = Object.freeze({
+  screenTitle: 'CREDIXCEL CONTROL',
   title: 'CREDIXCEL CONTROL DISPOSITIVO ADMINISTRADO',
   body: 'Este equipo tiene una restricción administrativa de CREDIXCEL.',
   instructions: 'La liberación requiere una orden UNLOCK_DEVICE autenticada desde el panel.'
@@ -98,6 +99,7 @@ async function getGlobalLockMessage() {
   const result = await pool.query("SELECT value FROM global_settings WHERE key='lock_screen_message' LIMIT 1");
   const value = result.rows[0]?.value || DEFAULT_LOCK_MESSAGE;
   return {
+    screenTitle: String(value.screenTitle || DEFAULT_LOCK_MESSAGE.screenTitle),
     title: String(value.title || DEFAULT_LOCK_MESSAGE.title),
     body: String(value.body || DEFAULT_LOCK_MESSAGE.body),
     instructions: String(value.instructions || DEFAULT_LOCK_MESSAGE.instructions)
@@ -377,11 +379,12 @@ app.put('/api/admin/lock-message', admin, async (req, res, next) => {
   try {
     const input = req.body || {};
     const value = {
+      screenTitle: String(input.screenTitle || '').trim(),
       title: String(input.title || '').trim(),
       body: String(input.body || '').trim(),
       instructions: String(input.instructions || '').trim()
     };
-    const limits = { title: 120, body: 1000, instructions: 1000 };
+    const limits = { screenTitle: 80, title: 120, body: 1000, instructions: 1000 };
     for (const [field, limit] of Object.entries(limits)) {
       if (!value[field]) return res.status(400).json({ error: 'El campo ' + field + ' no puede estar vacío.' });
       if (value[field].length > limit) return res.status(400).json({ error: 'El campo ' + field + ' supera el límite de ' + limit + ' caracteres.' });
