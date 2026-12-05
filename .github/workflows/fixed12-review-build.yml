@@ -378,7 +378,7 @@ jobs:
           text = text.replace("versionCode = 42", "versionCode = 45", 1)
           text = text.replace('versionName = "1.4.1"', 'versionName = "1.4.4"', 1)
           gradle.write_text(text)
-          print("PASS: versionName=1.4.4, versionCode=44")
+          print("PASS: versionName=1.4.4, versionCode=45")
           PY
 
       - name: Export generated Android source for lock-task review
