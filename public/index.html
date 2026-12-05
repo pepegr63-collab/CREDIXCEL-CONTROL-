@@ -10,8 +10,11 @@
     header{background:#102b55;color:white;padding:20px}
     main{max-width:950px;margin:25px auto;padding:16px}
     section{background:white;padding:20px;margin-bottom:18px;border-radius:12px;box-shadow:0 2px 8px #0001}
-    input,button{padding:11px;margin:5px 0;max-width:100%;box-sizing:border-box}
-    input{border:1px solid #cbd5e1;border-radius:6px}
+    input,button,textarea{padding:11px;margin:5px 0;max-width:100%;box-sizing:border-box}
+    input,textarea{border:1px solid #cbd5e1;border-radius:6px;width:100%;font:inherit}
+    textarea{min-height:76px;resize:vertical}
+    .preview{background:#102b55;color:white;padding:18px;border-radius:10px;text-align:center;white-space:pre-wrap}
+    .muted{color:#64748b;font-size:.9rem}
     button{background:#087f5b;color:white;border:0;border-radius:6px;cursor:pointer}
     .hidden{display:none}
     .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
@@ -41,6 +44,24 @@
       <div id="metrics" class="grid">Cargando...</div>
       <button onclick="loadDashboard()">Actualizar resumen</button>
       <button onclick="logout()">Cerrar sesión</button>
+    </section>
+
+    <section id="globalLockMessageSection">
+      <h2>Personalización del mensaje de bloqueo</h2>
+      <p>Este mensaje será común para todos los dispositivos CREDIXCEL. Los cambios no alteran las reglas de bloqueo ni de liberación.</p>
+      <label for="lockMessageScreenTitle">Encabezado de pantalla</label>
+      <input id="lockMessageScreenTitle" maxlength="80">
+      <label for="lockMessageTitle">Título del mensaje</label>
+      <input id="lockMessageTitle" maxlength="120">
+      <label for="lockMessageBody">Mensaje principal</label>
+      <textarea id="lockMessageBody" maxlength="1000"></textarea>
+      <label for="lockMessageInstructions">Instrucciones de liberación</label>
+      <textarea id="lockMessageInstructions" maxlength="1000"></textarea>
+      <h3>Vista previa</h3>
+      <div id="lockMessagePreview" class="preview" aria-live="polite"></div>
+      <p id="lockMessageStatus" class="muted" aria-live="polite"></p>
+      <button id="saveLockMessageButton" onclick="saveLockMessage()">Guardar mensaje para todos los dispositivos</button>
+      <button type="button" onclick="resetLockMessage()">Restaurar mensaje predeterminado</button>
     </section>
 
     <section>
@@ -139,6 +160,7 @@ async function login() {
     document.getElementById('panel').classList.remove('hidden');
     msg.textContent = '';
     await loadDashboard();
+    await loadLockMessage();
     await loadDevices();
     await loadClients();
     await loadContractOptions();
@@ -155,6 +177,101 @@ async function loadDashboard() {
       .map(([name,value])=>`<div class="metric"><b>${name}</b><h2>${value}</h2></div>`).join('');
   } catch(e) { alert(e.message); }
 }
+function getLockMessageFormValue() {
+  return {
+    screenTitle: document.getElementById('lockMessageScreenTitle').value.trim(),
+    title: document.getElementById('lockMessageTitle').value.trim(),
+    body: document.getElementById('lockMessageBody').value.trim(),
+    instructions: document.getElementById('lockMessageInstructions').value.trim()
+  };
+}
+
+function renderLockMessagePreview() {
+  const value = getLockMessageFormValue();
+  document.getElementById('lockMessagePreview').textContent =
+    [value.screenTitle, value.title, value.body, value.instructions].filter(Boolean).join('\n\n');
+}
+
+async function loadLockMessage() {
+  const status = document.getElementById('lockMessageStatus');
+  status.textContent = 'Cargando configuración global...';
+  try {
+    const value = await api('/api/admin/lock-message');
+    document.getElementById('lockMessageScreenTitle').value = value.screenTitle || 'CREDIXCEL CONTROL';
+    document.getElementById('lockMessageTitle').value = value.title || '';
+    document.getElementById('lockMessageBody').value = value.body || '';
+    document.getElementById('lockMessageInstructions').value = value.instructions || '';
+    renderLockMessagePreview();
+    status.textContent = 'Configuración global cargada.';
+  } catch(e) {
+    status.textContent = 'No se pudo cargar el mensaje: ' + e.message;
+  }
+}
+
+async function saveLockMessage() {
+  const button = document.getElementById('saveLockMessageButton');
+  const status = document.getElementById('lockMessageStatus');
+  const value = getLockMessageFormValue();
+  if (!value.screenTitle || !value.title || !value.body || !value.instructions) {
+    status.textContent = 'Completa los cuatro campos antes de guardar.';
+    return;
+  }
+  if (!confirm('Guardar este mensaje global para todos los dispositivos CREDIXCEL?')) return;
+  button.disabled = true;
+  status.textContent = 'Guardando configuración...';
+  try {
+    const result = await api('/api/admin/lock-message', {
+      method: 'PUT',
+      body: JSON.stringify(value)
+    });
+    if (!result.saved) {
+      status.textContent = 'El servidor no confirmó el guardado.';
+    } else if (!result.notifications?.configured) {
+      status.textContent = 'Mensaje guardado. FCM no está configurado; los equipos actualizarán el mensaje al sincronizar.';
+    } else {
+      const n = result.notifications;
+      status.textContent = 'Mensaje guardado. FCM: ' + n.sent + ' notificación(es) enviada(s) de ' +
+        n.targeted + ' equipo(s) con token; fallidas: ' + n.failed + '.';
+    }
+  } catch(e) {
+    status.textContent = 'No se pudo guardar: ' + e.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function resetLockMessage() {
+  if (!confirm('Restaurar el mensaje predeterminado para todos los dispositivos?')) return;
+  const status = document.getElementById('lockMessageStatus');
+  status.textContent = 'Restaurando mensaje predeterminado...';
+  try {
+    const result = await api('/api/admin/lock-message/reset', {
+      method: 'POST',
+      body: '{}'
+    });
+    document.getElementById('lockMessageScreenTitle').value = result.message.screenTitle;
+    document.getElementById('lockMessageTitle').value = result.message.title;
+    document.getElementById('lockMessageBody').value = result.message.body;
+    document.getElementById('lockMessageInstructions').value = result.message.instructions;
+    renderLockMessagePreview();
+    if (!result.notifications?.configured) {
+      status.textContent = 'Mensaje predeterminado restaurado. FCM no está configurado; los equipos actualizarán al sincronizar.';
+    } else {
+      const n = result.notifications;
+      status.textContent = 'Mensaje predeterminado restaurado. FCM: ' + n.sent + ' notificación(es) enviada(s) de ' +
+        n.targeted + ' equipo(s) con token; fallidas: ' + n.failed + '.';
+    }
+  } catch(e) {
+    status.textContent = 'No se pudo restaurar: ' + e.message;
+  }
+}
+
+document.addEventListener('input', event => {
+  if (['lockMessageScreenTitle','lockMessageTitle','lockMessageBody','lockMessageInstructions'].includes(event.target.id)) {
+    renderLockMessagePreview();
+  }
+});
+
 async function createDevice() {
   try {
     const d = await api('/api/admin/devices',{method:'POST',body:'{}'});
@@ -599,7 +716,7 @@ async function loadContracts() {
             (c.enrollment_code ? ' · Código: ' + c.enrollment_code : ''),
           'Monto total: ' + Number(c.total_amount || 0).toFixed(2),
           'Pago mensual: ' + Number(c.monthly_amount || 0).toFixed(2)
-        ].join('\\n')).join('\\n\\n')
+        ].join('\\n')).join('\n\n')
       : 'No hay contratos registrados.';
   } catch(e) {
     root.textContent = 'No se pudieron consultar los contratos: ' + e.message;
@@ -652,7 +769,7 @@ async function loadAudit() {
       'Entidad: ' + (event.entity || ''),
       'ID de entidad: ' + (event.entity_id || ''),
       'Detalles: ' + (event.details || '')
-    ].join('\\n')).join('\\n\\n');
+    ].join('\\n')).join('\n\n');
   } catch (e) {
     root.textContent = 'No se pudo consultar la auditoría: ' + e.message;
   }

@@ -1,0 +1,63 @@
+name: CREDIXCEL global lock message PostgreSQL integration
+
+on:
+  pull_request:
+    branches:
+      - feature/imei-panel-postgres
+    paths:
+      - 'server.js'
+      - 'public/index.html'
+      - 'package.json'
+      - '.github/workflows/global-lock-message-integration.yml'
+      - '.github/scripts/global-lock-message-integration.mjs'
+  push:
+    branches:
+      - feature/global-lock-screen-message
+      - integration/global-lock-message-production-base
+    paths:
+      - 'server.js'
+      - 'public/index.html'
+      - 'package.json'
+      - '.github/workflows/global-lock-message-integration.yml'
+      - '.github/scripts/global-lock-message-integration.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: credixcel_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d credixcel_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/credixcel_test
+      DATABASE_SSL: 'false'
+      ADMIN_SECRET: ci-only-secret-not-used-outside-this-job
+      ADMIN_PASSWORD: ci-only-password-not-used-outside-this-job
+      PORT: 3188
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Check server syntax
+        run: node --check server.js
+      - name: Run isolated PostgreSQL integration tests
+        run: node .github/scripts/global-lock-message-integration.mjs
