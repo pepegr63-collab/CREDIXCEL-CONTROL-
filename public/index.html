@@ -130,6 +130,8 @@ let clientCreateRequestKey = null;
 let clientCreateInFlight = false;
 let editingClientId = null;
 let activeClientRows = [];
+let devicesRefreshInFlight = false;
+let devicesRefreshTimer = null;
 async function api(url, options={}) {
   const response = await fetch(url, {
     ...options,
@@ -162,6 +164,7 @@ async function login() {
     await loadDashboard();
     await loadLockMessage();
     await loadDevices();
+    startDevicesAutoRefresh();
     await loadClients();
     await loadContractOptions();
     await loadContracts();
@@ -280,7 +283,16 @@ async function createDevice() {
     await loadDevices();
   } catch(e) { alert(e.message); }
 }
-async function loadDevices() {
+function startDevicesAutoRefresh() {
+  if (devicesRefreshTimer) clearInterval(devicesRefreshTimer);
+  devicesRefreshTimer = setInterval(() => {
+    if (token) void loadDevices({ silent: true, refreshContractOptions: false });
+  }, 3000);
+}
+
+async function loadDevices({ silent = false, refreshContractOptions = true } = {}) {
+  if (devicesRefreshInFlight) return;
+  devicesRefreshInFlight = true;
   try {
     const list = await api('/api/admin/devices');
     const root = document.getElementById('devices');
@@ -301,7 +313,15 @@ async function loadDevices() {
       const clientLabel = d.client_name
         ? d.client_name + ' (ID: ' + String(d.client_id || '').slice(0, 8) + ')'
         : 'Sin asignar';
-      info.textContent = `Estado: ${d.status} · Firebase: ${d.fcm_registered ? 'Token registrado' : 'Pendiente'} · Cliente: ${clientLabel} · Código: ${d.enrollment_code}`;
+      const pendingAction = ['SENT', 'PROCESSING'].includes(d.pending_command_status)
+        ? d.pending_command_action
+        : '';
+      const pendingLabel = pendingAction === 'LOCK_DEVICE'
+        ? ' · Bloqueo pendiente de conexión/confirmación'
+        : pendingAction === 'UNLOCK_DEVICE'
+          ? ' · Liberación pendiente de conexión/confirmación'
+          : '';
+      info.textContent = `Estado: ${d.status}${pendingLabel} · Firebase: ${d.fcm_registered ? 'Token registrado' : 'Pendiente'} · Cliente: ${clientLabel} · Código: ${d.enrollment_code}`;
 
       const pingButton = document.createElement('button');
       pingButton.textContent = 'Probar conexión FCM (PING)';
@@ -373,7 +393,7 @@ async function loadDevices() {
 
       const lockButton = document.createElement('button');
       lockButton.textContent = 'Enviar bloqueo CREDIXCEL';
-      lockButton.disabled = !d.fcm_registered || !['ACTIVE','PAYMENT_DUE'].includes(d.status);
+      lockButton.disabled = !d.fcm_registered || Boolean(pendingAction) || !['ACTIVE','PAYMENT_DUE'].includes(d.status);
       lockButton.onclick = async () => {
         if (!confirm('Enviar LOCK al equipo ' + (d.device_name || d.id) + '? La pantalla administrativa CREDIXCEL se activará cuando Android permita procesar la orden. Si la app está en segundo plano, puede ser necesario tocar la notificación en el equipo.')) return;
         lockButton.disabled = true;
@@ -392,7 +412,7 @@ async function loadDevices() {
 
       const unlockButton = document.createElement('button');
       unlockButton.textContent = 'Enviar liberación CREDIXCEL';
-      unlockButton.disabled = !d.fcm_registered || !d.unlock_ready || d.contract_status !== 'ACTIVE';
+      unlockButton.disabled = !d.fcm_registered || Boolean(pendingAction) || !d.unlock_ready || d.contract_status !== 'ACTIVE';
       unlockButton.onclick = async () => {
         if (!confirm('Enviar UNLOCK al equipo ' + (d.device_name || d.id) + '? Solo se liberará la pantalla administrativa CREDIXCEL; no se modifica ni elimina el PIN, patrón o contraseña de Android.')) return;
         unlockButton.disabled = true;
@@ -409,22 +429,39 @@ async function loadDevices() {
         }
       };
 
-      const controlNote = document.createElement('p');
-      controlNote.textContent = !d.fcm_registered
-        ? 'Control remoto no disponible: el equipo aún no registra token FCM.'
+      const lockStatusNote = document.createElement('p');
+      lockStatusNote.setAttribute('aria-live', 'polite');
+      lockStatusNote.textContent = pendingAction === 'LOCK_DEVICE'
+        ? (d.pending_command_status === 'PROCESSING'
+          ? 'Bloqueo recibido por el equipo y en proceso. Esperando confirmación.'
+          : 'Bloqueo enviado. El equipo se bloqueará cuando recupere conexión a internet y confirme la orden. No es necesario enviarlo otra vez.')
+        : d.status === 'LOCKED'
+          ? 'Bloqueo confirmado por el equipo.'
+          : !d.fcm_registered
+            ? 'Bloqueo no disponible: el equipo aún no registra token FCM.'
+            : 'El equipo está habilitado para recibir una orden de bloqueo.';
+
+      const unlockStatusNote = document.createElement('p');
+      unlockStatusNote.setAttribute('aria-live', 'polite');
+      unlockStatusNote.textContent = pendingAction === 'UNLOCK_DEVICE'
+        ? (d.pending_command_status === 'PROCESSING'
+          ? 'Liberación recibida por el equipo y en proceso. Esperando confirmación.'
+          : 'Liberación enviada. Se aplicará cuando el equipo recupere conexión a internet y confirme la orden. No la envíes otra vez.')
         : d.contract_status !== 'ACTIVE'
           ? 'Liberación deshabilitada: falta un contrato ACTIVE asociado a este equipo.'
           : !d.unlock_ready
             ? 'Liberación deshabilitada: se requiere un bloqueo remoto ejecutado y confirmado por el equipo.'
-            : 'Bloqueo confirmado y contrato ACTIVE. La liberación se habilitará mientras se mantengan estas condiciones. El estado solo cambia tras el ACK autenticado del equipo.';
+            : 'Bloqueo confirmado y contrato ACTIVE. La liberación está disponible; el estado cambiará tras el ACK autenticado.';
+
       card.append(
         title,
         info,
         pingButton,
         actionsTitle,
         lockButton,
+        lockStatusNote,
         unlockButton,
-        controlNote,
+        unlockStatusNote,
         imeiTitle,
         imeiNote,
         imei1Label,
@@ -441,9 +478,11 @@ async function loadDevices() {
 
       root.append(card);
     });
-    await loadContractOptions();
+    if (refreshContractOptions) await loadContractOptions();
   } catch(e) {
-    alert(e.message);
+    if (!silent) alert(e.message);
+  } finally {
+    devicesRefreshInFlight = false;
   }
 }
 async function loadClients() {
@@ -775,6 +814,10 @@ async function loadAudit() {
   }
 }
 function logout() {
+  if (devicesRefreshTimer) {
+    clearInterval(devicesRefreshTimer);
+    devicesRefreshTimer = null;
+  }
   token = '';
   document.getElementById('panel').classList.add('hidden');
   document.getElementById('login').classList.remove('hidden');
