@@ -305,10 +305,10 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
     const list = await api('/api/admin/devices');
     const root = document.getElementById('devices');
     const searchInput = document.getElementById('deviceSearch');
-    const searchTerm = String(searchInput?.value || '').trim().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLocaleLowerCase();
+    const searchTerm = String(searchInput?.value || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
     const filteredList = searchTerm ? list.filter(d => {
       const searchable = [d.device_name, d.client_name, d.client_phone, d.id]
-        .filter(Boolean).join(' ').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLocaleLowerCase();
+        .filter(Boolean).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
       return searchable.includes(searchTerm);
     }) : list;
     const count = document.getElementById('deviceSearchCount');
@@ -319,7 +319,7 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       d.id, d.device_name, d.status, d.fcm_registered, d.client_name, d.client_phone, d.client_id,
       d.enrollment_code, d.imei_1, d.imei_2, d.contract_status, d.unlock_ready,
       d.pending_command_id, d.pending_command_action, d.pending_command_status
-    ]));
+    ])]);
     if (renderKey === lastDevicesRenderKey) {
       if (refreshContractOptions) await loadContractOptions();
       return;
