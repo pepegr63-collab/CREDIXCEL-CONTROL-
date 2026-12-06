@@ -451,3 +451,5 @@ jobs:
           name: CREDIXCEL-Control-1.4.5
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+# Rebuild after restoring the fixed21 source patch in the isolated ADB branch.
