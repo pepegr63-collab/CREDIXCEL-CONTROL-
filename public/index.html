@@ -385,6 +385,28 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
           : d.status;
       info.textContent = `Estado: ${displayedStatus} · Enrolamiento: ${d.enrollment_complete ? '100 % confirmado' : 'Pendiente'} · Device Owner: ${d.device_owner_confirmed ? 'Confirmado' : 'Pendiente'} · Firebase: ${d.fcm_registered ? 'Token registrado' : 'Pendiente'} · Cliente: ${clientLabel} · Código: ${d.enrollment_code}`;
 
+      const recoveryButton = document.createElement('button');
+      recoveryButton.textContent = 'Generar código de recuperación a producción';
+      recoveryButton.disabled = Boolean(d.enrollment_complete);
+      recoveryButton.onclick = async () => {
+        if (!confirm('Generar un código temporal para migrar este equipo al servidor principal. Debes ejecutarlo en el Xiaomi mediante Bugjaeger. El código vence en 15 minutos y solo puede utilizarse una vez. ¿Continuar?')) return;
+        recoveryButton.disabled = true;
+        try {
+          const result = await api('/api/admin/devices/' + encodeURIComponent(d.id) + '/recovery-code', {
+            method: 'POST',
+            body: '{}'
+          });
+          const command = 'am start -n com.credixcel.control/.MainActivity --es com.credixcel.control.EXTRA_PRODUCTION_RECOVERY_CODE ' + result.code;
+          alert('CÓDIGO TEMPORAL: ' + result.code +
+            '\nVence: ' + result.expiresAt +
+            '\n\nEn Bugjaeger, conectado al Xiaomi, ejecuta exactamente:\n' + command +
+            '\n\nNo compartas el código. Tras usarlo una vez quedará invalidado.');
+        } catch (e) {
+          alert(e.message);
+          recoveryButton.disabled = false;
+        }
+      };
+
       const pingButton = document.createElement('button');
       pingButton.textContent = 'Probar conexión FCM (PING)';
       pingButton.disabled = !d.fcm_registered || d.status !== 'ACTIVE';
@@ -518,6 +540,7 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       card.append(
         title,
         info,
+        recoveryButton,
         pingButton,
         actionsTitle,
         lockButton,
