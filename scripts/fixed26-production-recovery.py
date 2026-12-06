@@ -124,6 +124,22 @@ if "runProductionRecovery(productionRecoveryCode)" not in text:
         1
     )
 
+onnew_anchor = '    override fun onStart() {\n'
+onnew = '''    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent == null) return
+        setIntent(intent)
+        val code = intent.getStringExtra(EXTRA_PRODUCTION_RECOVERY_CODE)?.trim()
+        intent.removeExtra(EXTRA_PRODUCTION_RECOVERY_CODE)
+        if (!code.isNullOrBlank()) runProductionRecovery(code)
+    }
+
+'''
+if "override fun onNewIntent(intent: Intent?)" not in text:
+    if onnew_anchor not in text:
+        raise SystemExit("MainActivity.kt: onStart no encontrado")
+    text = text.replace(onnew_anchor, onnew + onnew_anchor, 1)
+
 function_anchor = '    private suspend fun verifyAndCompleteEnrollment(prefs: Prefs, server: String): Boolean {\n'
 function = '''    private fun runProductionRecovery(recoveryCode: String) {
         if (!DeviceActions.isDeviceOwner(this) || !DeviceActions.isAdmin(this)) {
