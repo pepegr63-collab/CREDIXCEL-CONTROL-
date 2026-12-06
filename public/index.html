@@ -327,7 +327,7 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
     const pagination = document.getElementById('devicePagination');
     const renderKey = JSON.stringify([searchTerm, devicesPageIndex, list.map(d => [
       d.id, d.enrolled_at, d.device_name, d.status, d.fcm_registered, d.client_name, d.client_phone, d.client_id,
-      d.enrollment_code, d.imei_1, d.imei_2, d.contract_status, d.unlock_ready,
+      d.enrollment_code, d.enrollment_complete, d.imei_1, d.imei_2, d.contract_status, d.unlock_ready,
       d.pending_command_id, d.pending_command_action, d.pending_command_status
     ])]);
     if (renderKey === lastDevicesRenderKey) {
@@ -382,7 +382,7 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
         : pendingAction === 'UNLOCK_DEVICE'
           ? 'LIBERACIÓN PENDIENTE'
           : d.status;
-      info.textContent = `Estado: ${displayedStatus} · Firebase: ${d.fcm_registered ? 'Token registrado' : 'Pendiente'} · Cliente: ${clientLabel} · Código: ${d.enrollment_code}`;
+      info.textContent = `Estado: ${displayedStatus} · Enrolamiento: ${d.enrollment_complete ? '100 % confirmado' : 'pendiente'} · Firebase: ${d.fcm_registered ? 'Token registrado' : 'Pendiente'} · Cliente: ${clientLabel} · Código: ${d.enrollment_code}`;
 
       const pingButton = document.createElement('button');
       pingButton.textContent = 'Probar conexión FCM (PING)';
