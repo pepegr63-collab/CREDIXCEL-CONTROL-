@@ -325,7 +325,6 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
         (searchTerm ? ' equipo(s) encontrado(s).' : ' equipo(s); primero los últimos enrolados.')
       : (searchTerm ? '0 equipos encontrados.' : 'No hay equipos registrados.');
     const pagination = document.getElementById('devicePagination');
-    if (pagination) pagination.replaceChildren();
     const renderKey = JSON.stringify([searchTerm, devicesPageIndex, list.map(d => [
       d.id, d.enrolled_at, d.device_name, d.status, d.fcm_registered, d.client_name, d.client_phone, d.client_id,
       d.enrollment_code, d.imei_1, d.imei_2, d.contract_status, d.unlock_ready,
@@ -336,6 +335,7 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       return;
     }
     lastDevicesRenderKey = renderKey;
+    if (pagination) pagination.replaceChildren();
     root.replaceChildren();
 
     if (!list.length) {
