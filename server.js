@@ -70,6 +70,7 @@ async function initDb() {
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_complete BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_owner_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_completed_at TEXT;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS fcm_token TEXT;
   `);
 }
 
@@ -132,6 +133,22 @@ app.post('/api/device/sync', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+app.post('/api/device/fcm-token', async (req, res, next) => {
+  try {
+    const { deviceId, deviceToken, fcmToken } = req.body || {};
+    if (!deviceId || !deviceToken || !fcmToken) {
+      return res.status(400).json({ error: 'deviceId, deviceToken y fcmToken son obligatorios.' });
+    }
+    const result = await pool.query(
+      'UPDATE devices SET fcm_token=$1, updated_at=$2 WHERE id=$3 AND device_token=$4',
+      [fcmToken, now(), deviceId, deviceToken]
+    );
+    if (!result.rowCount) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+    await audit('FCM_TOKEN_REGISTERED', 'device', deviceId);
+    res.json({ registered: true });
+  } catch (e) { next(e); }
+});
+
 app.post('/api/device/enrollment/complete', async (req, res, next) => {
   try {
     const { deviceId, deviceToken, deviceOwner, adminActive } = req.body || {};
@@ -144,7 +161,7 @@ app.post('/api/device/enrollment/complete', async (req, res, next) => {
       `UPDATE devices
        SET enrollment_complete=TRUE, device_owner_confirmed=TRUE,
            enrollment_completed_at=COALESCE(enrollment_completed_at,$1), updated_at=$1
-       WHERE id=$2 AND device_token=$3
+       WHERE id=$2 AND device_token=$3 AND fcm_token IS NOT NULL AND fcm_token <> ''
        RETURNING id, enrollment_complete, enrollment_completed_at`,
       [completedAt, deviceId, deviceToken]
     );
