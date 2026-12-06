@@ -183,8 +183,10 @@ async function initDb() {
       code_hash TEXT UNIQUE NOT NULL,
       created_at TEXT NOT NULL,
       expires_at TEXT NOT NULL,
-      used_at TEXT
+      used_at TEXT,
+      claimed_android_id TEXT
     );
+    ALTER TABLE device_recovery_codes ADD COLUMN IF NOT EXISTS claimed_android_id TEXT;
     CREATE INDEX IF NOT EXISTS device_recovery_codes_device_idx
       ON device_recovery_codes(device_id, used_at, expires_at);
 
@@ -272,7 +274,7 @@ app.post('/api/device/recovery/claim', async (req, res, next) => {
     await client.query('BEGIN');
     const lookup = await client.query(
       `SELECT rc.id AS recovery_id, rc.device_id, rc.expires_at, rc.used_at,
-              d.android_id, d.enrollment_complete
+              rc.claimed_android_id, d.android_id, d.device_token, d.enrollment_complete
        FROM device_recovery_codes rc
        JOIN devices d ON d.id=rc.device_id
        WHERE rc.code_hash=$1
@@ -281,9 +283,33 @@ app.post('/api/device/recovery/claim', async (req, res, next) => {
       [hashRecoveryCode(normalizedCode)]
     );
     const row = lookup.rows[0];
-    if (!row || row.used_at || new Date(row.expires_at).getTime() <= Date.now()) {
+    if (!row) {
       await client.query('ROLLBACK');
-      return res.status(401).json({ error: 'Código inválido, vencido o ya utilizado.' });
+      return res.status(401).json({ error: 'Código inválido.' });
+    }
+    // If the server committed but the response was lost, the same physical device
+    // may safely retry and receive its already-issued production credentials.
+    if (row.used_at) {
+      if (row.claimed_android_id !== normalizedAndroidId || !row.device_token || !row.enrollment_complete) {
+        await client.query('ROLLBACK');
+        return res.status(401).json({ error: 'Código ya utilizado por otro dispositivo o recuperación incompleta.' });
+      }
+      await client.query(
+        'UPDATE devices SET fcm_token=$1, updated_at=$2 WHERE id=$3',
+        [String(fcmToken), now(), row.device_id]
+      );
+      await client.query('COMMIT');
+      return res.json({
+        recovered: true,
+        deviceId: row.device_id,
+        deviceToken: row.device_token,
+        enrollmentComplete: true,
+        alreadyRecovered: true
+      });
+    }
+    if (new Date(row.expires_at).getTime() <= Date.now()) {
+      await client.query('ROLLBACK');
+      return res.status(401).json({ error: 'Código vencido.' });
     }
     if (row.enrollment_complete) {
       await client.query('ROLLBACK');
@@ -315,8 +341,8 @@ app.post('/api/device/recovery/claim', async (req, res, next) => {
       [newDeviceToken, String(fcmToken), normalizedAndroidId, String(deviceName || '').slice(0,160), completedAt, row.device_id]
     );
     await client.query(
-      'UPDATE device_recovery_codes SET used_at=$1 WHERE id=$2',
-      [completedAt, row.recovery_id]
+      'UPDATE device_recovery_codes SET used_at=$1, claimed_android_id=$2 WHERE id=$3',
+      [completedAt, normalizedAndroidId, row.recovery_id]
     );
     await client.query(
       'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
