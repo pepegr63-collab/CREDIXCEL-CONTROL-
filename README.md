@@ -40,3 +40,14 @@ The resulting APK will be under:
 - FactoryResetProtectionPolicy: https://developer.android.com/reference/android/app/admin/FactoryResetProtectionPolicy
 - Android Enterprise security / FRP: https://developer.android.com/work/dpc/security
 - Dedicated-device restrictions: https://developer.android.com/work/dpc/dedicated-devices/cookbook
+
+
+## Enrolamiento bloqueado tras confirmación (staging)
+
+La rama de pruebas incorpora el cierre de configuración después de que el servidor confirme el enrolamiento:
+- El endpoint `POST /api/device/enrollment/complete` exige credenciales válidas, Device Owner y administrador Android activos, y token FCM registrado.
+- La sincronización devuelve `enrollmentComplete`; el panel muestra el estado confirmado.
+- Un código ya completado no puede volver a enrolarse.
+- La APK 1.4.5 de pruebas usa por defecto `https://credixcel-adb-test-server-rohl.onrender.com`.
+
+Este comportamiento se prueba únicamente en el servicio ADB de staging; no cambiar la rama ni el servicio de producción.
