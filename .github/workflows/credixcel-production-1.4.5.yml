@@ -368,7 +368,7 @@ jobs:
           gradle = Path(sys.argv[1]) / "android/app/build.gradle.kts"
           text = gradle.read_text()
           if "versionCode = 46" not in text:
-              raise SystemExit("No se encontró versionCode 46 para la revisión de staging")
+              raise SystemExit("No se encontró versionCode 46 para preparar la versión de producción")
           gradle.write_text(text.replace("versionCode = 46", "versionCode = 48", 1))
           print("PASS: production build versionCode=48, versionName=1.4.5")
           PY
@@ -431,4 +431,4 @@ jobs:
 
 # Rebuild after restoring the fixed21 source patch in the isolated ADB branch.
 
-# Staging update: always pin persisted installations to the ADB test server and bump code 47.
+# Production integration: force the primary Render URL and use versionCode 48.
