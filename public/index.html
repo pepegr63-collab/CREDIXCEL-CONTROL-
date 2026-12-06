@@ -72,6 +72,9 @@
 
     <section>
       <h2>Equipos</h2>
+      <label for="deviceSearch">Buscar equipo por cliente, teléfono o ID</label>
+      <input id="deviceSearch" type="search" placeholder="Nombre del cliente, número telefónico o ID del equipo" autocomplete="off">
+      <p id="deviceSearchCount" class="muted" aria-live="polite"></p>
       <button onclick="loadDevices()">Actualizar equipos</button>
       <div id="devices"></div>
     </section>
@@ -274,6 +277,10 @@ document.addEventListener('input', event => {
   if (['lockMessageScreenTitle','lockMessageTitle','lockMessageBody','lockMessageInstructions'].includes(event.target.id)) {
     renderLockMessagePreview();
   }
+  if (event.target.id === 'deviceSearch') {
+    lastDevicesRenderKey = '';
+    void loadDevices({ silent: true, refreshContractOptions: false });
+  }
 });
 
 async function createDevice() {
@@ -297,11 +304,22 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
   try {
     const list = await api('/api/admin/devices');
     const root = document.getElementById('devices');
-    const renderKey = JSON.stringify(list.map(d => [
-      d.id, d.device_name, d.status, d.fcm_registered, d.client_name, d.client_id,
+    const searchInput = document.getElementById('deviceSearch');
+    const searchTerm = String(searchInput?.value || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
+    const filteredList = searchTerm ? list.filter(d => {
+      const searchable = [d.device_name, d.client_name, d.client_phone, d.id]
+        .filter(Boolean).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
+      return searchable.includes(searchTerm);
+    }) : list;
+    const count = document.getElementById('deviceSearchCount');
+    if (count) count.textContent = searchTerm
+      ? filteredList.length + ' de ' + list.length + ' equipo(s) encontrado(s).'
+      : list.length + ' equipo(s) registrado(s).' ;
+    const renderKey = JSON.stringify([searchTerm, list.map(d => [
+      d.id, d.device_name, d.status, d.fcm_registered, d.client_name, d.client_phone, d.client_id,
       d.enrollment_code, d.imei_1, d.imei_2, d.contract_status, d.unlock_ready,
       d.pending_command_id, d.pending_command_action, d.pending_command_status
-    ]));
+    ])]);
     if (renderKey === lastDevicesRenderKey) {
       if (refreshContractOptions) await loadContractOptions();
       return;
@@ -313,8 +331,12 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       root.textContent = 'Todavía no hay equipos.';
       return;
     }
+    if (!filteredList.length) {
+      root.textContent = 'No se encontraron equipos con ese nombre, teléfono o ID.';
+      return;
+    }
 
-    list.forEach(d => {
+    filteredList.forEach(d => {
       const card = document.createElement('section');
 
       const title = document.createElement('h3');
@@ -322,7 +344,7 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
 
       const info = document.createElement('p');
       const clientLabel = d.client_name
-        ? d.client_name + ' (ID: ' + String(d.client_id || '').slice(0, 8) + ')'
+        ? d.client_name + (d.client_phone ? ' · Tel: ' + d.client_phone : '') + ' (ID: ' + String(d.client_id || '').slice(0, 8) + ')'
         : 'Sin asignar';
       const pendingAction = ['SENT', 'PROCESSING'].includes(d.pending_command_status)
         ? d.pending_command_action
