@@ -435,6 +435,7 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
   try {
     const r = await pool.query(`
       SELECT d.*, (d.fcm_token IS NOT NULL AND d.fcm_token <> '') AS fcm_registered,
+      enrollment.enrolled_at,
       c.name AS client_name, c.phone AS client_phone, c.id AS client_id,
       ct.id AS contract_id, ct.status AS contract_status,
       (
