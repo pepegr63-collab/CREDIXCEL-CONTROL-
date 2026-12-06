@@ -19,6 +19,7 @@ on:
       - fix/1.4.0-verified-boot-home
       - fix/1.4.1-locktask-home-decoupling
       - feature/global-lock-screen-message-android
+      - feature/factory-reset-authorization-android
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -36,6 +37,7 @@ on:
       - 'scripts/fixed19-verified-home-boot.py'
       - 'scripts/fixed20-locktask-home-decoupling.py'
       - 'scripts/fixed21-global-lock-message.py'
+      - 'scripts/fixed22-enrollment-lockdown.tar.gz.b64'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
@@ -381,6 +383,14 @@ jobs:
           print("PASS: versionName=1.4.4, versionCode=44")
           PY
 
+      - name: Lock enrollment settings after server confirmation (1.4.5)
+        shell: bash
+        run: |
+          set -euo pipefail
+          base64 --decode scripts/fixed22-enrollment-lockdown.tar.gz.b64 | tar -xz -C "$RUNNER_TEMP"
+          python3 "$RUNNER_TEMP/fixed22-enrollment-lockdown.py" "$PROJECT_DIR"
+          python3 "$RUNNER_TEMP/fixed23-server-confirmed-enrollment.py" "$PROJECT_DIR"
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -427,12 +437,12 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='45' versionName='1\\.4\\.3'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='46' versionName='1\\.4\\.5'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.4
+          name: CREDIXCEL-Control-1.4.5
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
