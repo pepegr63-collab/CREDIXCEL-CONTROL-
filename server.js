@@ -468,8 +468,13 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
         ORDER BY created_at DESC, id DESC
         LIMIT 1
       ) ct ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT MAX(created_at) AS enrolled_at
+        FROM audit
+        WHERE entity='device' AND entity_id=d.id AND action='DEVICE_ENROLLED'
+      ) enrollment ON TRUE
       LEFT JOIN clients c ON c.id=ct.client_id
-      ORDER BY d.updated_at DESC
+      ORDER BY enrollment.enrolled_at DESC NULLS LAST, d.updated_at DESC
     `);
     res.json(r.rows);
   } catch (e) { next(e); }
