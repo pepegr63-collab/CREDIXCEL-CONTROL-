@@ -125,9 +125,8 @@ if "runProductionRecovery(productionRecoveryCode)" not in text:
     )
 
 onnew_anchor = '    override fun onStart() {\n'
-onnew = '''    override fun onNewIntent(intent: Intent?) {
+onnew = '''    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent == null) return
         setIntent(intent)
         val code = intent.getStringExtra(EXTRA_PRODUCTION_RECOVERY_CODE)?.trim()
         intent.removeExtra(EXTRA_PRODUCTION_RECOVERY_CODE)
