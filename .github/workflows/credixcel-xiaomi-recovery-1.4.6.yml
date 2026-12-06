@@ -7,7 +7,7 @@ on:
       - recovery/xiaomi-test-to-production
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
-      - '.github/workflows/credixcel-production-1.4.5.yml'
+      - '.github/workflows/credixcel-xiaomi-recovery-1.4.6.yml'
       - 'scripts/**'
       - 'server.js'
       - 'public/index.html'
@@ -436,4 +436,4 @@ jobs:
 
 # Rebuild after restoring the fixed21 source patch in the isolated ADB branch.
 
-# Production integration: force the primary Render URL and use versionCode 48.
+# Isolated recovery branch only; no Render deploy is configured by this workflow.
