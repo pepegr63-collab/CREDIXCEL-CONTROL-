@@ -19,4 +19,5 @@ for path in targets:
         if launch_anchor not in text:
             raise SystemExit("No se encontró la inicialización de Prefs para fijar el servidor de pruebas")
         text = text.replace(launch_anchor, launch_anchor + "        prefs.serverUrl = staging\n", 1)
+        path.write_text(text, encoding="utf-8")
 print("PASS: CREDIXCEL 1.4.5 fija siempre el servidor ADB de pruebas incluso al actualizar una instalación existente; producción no se modifica.")
