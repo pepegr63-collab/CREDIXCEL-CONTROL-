@@ -67,6 +67,9 @@ async function initDb() {
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_model TEXT;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS android_version TEXT;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS apk_sha256 TEXT;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_complete BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_owner_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_completed_at TEXT;
   `);
 }
 
@@ -102,6 +105,7 @@ app.post('/api/device/enroll', async (req, res, next) => {
     const result = await pool.query('SELECT * FROM devices WHERE enrollment_code=$1', [enrollmentCode]);
     const row = result.rows[0];
     if (!row) return res.status(404).json({ error: 'Invalid enrollment code' });
+    if (row.enrollment_complete) return res.status(409).json({ error: 'Este equipo ya completó su enrolamiento. La configuración está protegida y no se puede volver a enrolar.' });
     const token = crypto.randomBytes(32).toString('hex');
     await pool.query(
       'UPDATE devices SET device_token=$1,device_name=$2,android_id=$3,updated_at=$4 WHERE id=$5',
@@ -124,7 +128,29 @@ app.post('/api/device/sync', async (req, res, next) => {
     const row = result.rows[0];
     if (!row) return res.status(401).json({ error: 'Unauthorized device' });
     await pool.query('UPDATE devices SET updated_at=$1 WHERE id=$2', [now(), deviceId]);
-    res.json({ deviceId: row.id, status: row.status, message: row.message || '', uninstallBlocked: Boolean(row.uninstall_blocked), contractStatus: row.contract_status || 'UNKNOWN', updatedAt: row.updated_at });
+    res.json({ deviceId: row.id, status: row.status, message: row.message || '', uninstallBlocked: Boolean(row.uninstall_blocked), contractStatus: row.contract_status || 'UNKNOWN', enrollmentComplete: Boolean(row.enrollment_complete), updatedAt: row.updated_at });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/device/enrollment/complete', async (req, res, next) => {
+  try {
+    const { deviceId, deviceToken, deviceOwner, adminActive } = req.body || {};
+    if (!deviceId || !deviceToken) return res.status(400).json({ error: 'deviceId y deviceToken son obligatorios.' });
+    if (deviceOwner !== true || adminActive !== true) {
+      return res.status(409).json({ error: 'El enrolamiento requiere confirmación Device Owner y administrador Android activos.' });
+    }
+    const completedAt = now();
+    const result = await pool.query(
+      `UPDATE devices
+       SET enrollment_complete=TRUE, device_owner_confirmed=TRUE,
+           enrollment_completed_at=COALESCE(enrollment_completed_at,$1), updated_at=$1
+       WHERE id=$2 AND device_token=$3
+       RETURNING id, enrollment_complete, enrollment_completed_at`,
+      [completedAt, deviceId, deviceToken]
+    );
+    if (!result.rowCount) return res.status(401).json({ error: 'Dispositivo no autorizado o token inválido.' });
+    await audit('DEVICE_ENROLLMENT_COMPLETED', 'device', deviceId, result.rows[0].enrollment_completed_at);
+    res.json({ completed: true, enrollmentComplete: true, completedAt: result.rows[0].enrollment_completed_at });
   } catch (e) { next(e); }
 });
 
