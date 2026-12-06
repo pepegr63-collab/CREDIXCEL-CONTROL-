@@ -141,7 +141,7 @@ function = '''    private fun runProductionRecovery(recoveryCode: String) {
                         val request = com.credixcel.control.network.ProductionRecoveryRequest(
                             recoveryCode = recoveryCode,
                             androidId = androidId,
-                            deviceName = "\${android.os.Build.MANUFACTURER} \${android.os.Build.MODEL}",
+                            deviceName = listOf(android.os.Build.MANUFACTURER, android.os.Build.MODEL).joinToString(" "),
                             fcmToken = fcmToken,
                             deviceOwner = true,
                             adminActive = true
@@ -170,7 +170,7 @@ function = '''    private fun runProductionRecovery(recoveryCode: String) {
                         withContext(Dispatchers.Main) {
                             android.widget.Toast.makeText(
                                 this@MainActivity,
-                                "No se completó la recuperación: \${error.localizedMessage ?: error.javaClass.simpleName}",
+                                "No se completó la recuperación: " + (error.localizedMessage ?: error.javaClass.simpleName),
                                 android.widget.Toast.LENGTH_LONG
                             ).show()
                         }
@@ -180,7 +180,7 @@ function = '''    private fun runProductionRecovery(recoveryCode: String) {
             .addOnFailureListener { error ->
                 android.widget.Toast.makeText(
                     this,
-                    "No se pudo obtener el token Firebase: \${error.localizedMessage ?: error.javaClass.simpleName}",
+                    "No se pudo obtener el token Firebase: " + (error.localizedMessage ?: error.javaClass.simpleName),
                     android.widget.Toast.LENGTH_LONG
                 ).show()
             }
