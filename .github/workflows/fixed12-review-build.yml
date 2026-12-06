@@ -1,4 +1,4 @@
-name: CREDIXCEL isolated kiosk 1.4.2 global lock message build
+name: CREDIXCEL isolated kiosk 1.4.5 enrollment lock build
 
 on:
   workflow_dispatch:
