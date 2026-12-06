@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/android.yml"
       - "scripts/prepare_android_fcm.py"
+      - "scripts/audit_android_sources.py"
       - "CREDIXCEL-Control-fixed7-sin-bloqueos.zip"
 
 jobs:
@@ -40,6 +41,9 @@ jobs:
       - name: Extraer proyecto Android
         run: |
           unzip -o CREDIXCEL-Control-fixed7-sin-bloqueos.zip -d buildsrc
+
+      - name: Auditar código Android existente
+        run: python3 scripts/audit_android_sources.py
 
       - name: Integrar Firebase Cloud Messaging
         env:
