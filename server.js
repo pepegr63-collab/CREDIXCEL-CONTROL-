@@ -271,13 +271,13 @@ app.post('/api/device/recovery/claim', async (req, res, next) => {
 
     await client.query('BEGIN');
     const lookup = await client.query(
-      \`SELECT rc.id AS recovery_id, rc.device_id, rc.expires_at, rc.used_at,
+      `SELECT rc.id AS recovery_id, rc.device_id, rc.expires_at, rc.used_at,
               d.android_id, d.enrollment_complete
        FROM device_recovery_codes rc
        JOIN devices d ON d.id=rc.device_id
        WHERE rc.code_hash=$1
        LIMIT 1
-       FOR UPDATE OF rc, d\`,
+       FOR UPDATE OF rc, d`,
       [hashRecoveryCode(normalizedCode)]
     );
     const row = lookup.rows[0];
@@ -305,13 +305,13 @@ app.post('/api/device/recovery/claim', async (req, res, next) => {
     const newDeviceToken = crypto.randomBytes(32).toString('hex');
     const completedAt = now();
     await client.query(
-      \`UPDATE devices
+      `UPDATE devices
        SET device_token=$1, fcm_token=$2, android_id=$3,
            device_name=COALESCE(NULLIF($4,''), device_name),
            enrollment_complete=TRUE, device_owner_confirmed=TRUE,
            enrollment_completed_at=COALESCE(enrollment_completed_at,$5),
            updated_at=$5
-       WHERE id=$6\`,
+       WHERE id=$6`,
       [newDeviceToken, String(fcmToken), normalizedAndroidId, String(deviceName || '').slice(0,160), completedAt, row.device_id]
     );
     await client.query(
