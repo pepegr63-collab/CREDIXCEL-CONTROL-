@@ -46,6 +46,7 @@ try {
 
 const now = () => new Date().toISOString();
 const id = () => crypto.randomUUID();
+const hashRecoveryCode = value => crypto.createHash('sha256').update(String(value)).digest('hex');
 function normalizeImei(value) {
   return String(value || '').replace(/[\s-]/g, '');
 }
@@ -176,6 +177,19 @@ async function initDb() {
     CREATE INDEX IF NOT EXISTS device_commands_device_status_idx
       ON device_commands(device_id, status, created_at);
 
+    CREATE TABLE IF NOT EXISTS device_recovery_codes (
+      id TEXT PRIMARY KEY,
+      device_id TEXT NOT NULL REFERENCES devices(id),
+      code_hash TEXT UNIQUE NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      claimed_android_id TEXT
+    );
+    ALTER TABLE device_recovery_codes ADD COLUMN IF NOT EXISTS claimed_android_id TEXT;
+    CREATE INDEX IF NOT EXISTS device_recovery_codes_device_idx
+      ON device_recovery_codes(device_id, used_at, expires_at);
+
 
     CREATE UNIQUE INDEX IF NOT EXISTS devices_imei_1_unique
     ON devices(imei_1) WHERE imei_1 IS NOT NULL AND imei_1 <> '';
@@ -208,6 +222,149 @@ app.post('/api/admin/login', (req, res) => {
     return res.status(401).json({ error: 'Invalid credentials' });
   }
   res.json({ token: jwt.sign({ role: 'admin' }, process.env.ADMIN_SECRET, { expiresIn: '8h' }) });
+});
+
+app.post('/api/admin/devices/:id/recovery-code', admin, async (req, res, next) => {
+  try {
+    const found = await pool.query(
+      'SELECT id, enrollment_complete FROM devices WHERE id=$1',
+      [req.params.id]
+    );
+    const device = found.rows[0];
+    if (!device) return res.status(404).json({ error: 'Equipo no encontrado.' });
+    if (device.enrollment_complete) {
+      return res.status(409).json({ error: 'El equipo ya tiene enrolamiento confirmado; no necesita migración.' });
+    }
+
+    const code = crypto.randomBytes(8).toString('hex').toUpperCase();
+    const createdAt = now();
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    await pool.query(
+      'UPDATE device_recovery_codes SET used_at=$1 WHERE device_id=$2 AND used_at IS NULL',
+      [createdAt, device.id]
+    );
+    await pool.query(
+      'INSERT INTO device_recovery_codes(id,device_id,code_hash,created_at,expires_at) VALUES($1,$2,$3,$4,$5)',
+      [id(), device.id, hashRecoveryCode(code), createdAt, expiresAt]
+    );
+    await audit('DEVICE_RECOVERY_CODE_ISSUED', 'device', device.id, 'Código temporal de migración a producción emitido');
+    res.json({
+      code,
+      expiresAt,
+      message: 'Código de un solo uso. Vence en 15 minutos y solo autoriza este equipo del panel principal.'
+    });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/device/recovery/claim', async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const {
+      recoveryCode, androidId, deviceName, fcmToken, deviceOwner, adminActive
+    } = req.body || {};
+    const normalizedCode = String(recoveryCode || '').trim().toUpperCase();
+    const normalizedAndroidId = String(androidId || '').trim();
+    if (!/^[A-F0-9]{16}$/.test(normalizedCode) || !normalizedAndroidId || normalizedAndroidId === 'unknown' || !fcmToken) {
+      return res.status(400).json({ error: 'Código de recuperación o identidad del dispositivo incompletos.' });
+    }
+    if (deviceOwner !== true || adminActive !== true) {
+      return res.status(409).json({ error: 'La recuperación requiere Device Owner y administrador Android activos.' });
+    }
+
+    await client.query('BEGIN');
+    const lookup = await client.query(
+      `SELECT rc.id AS recovery_id, rc.device_id, rc.expires_at, rc.used_at,
+              rc.claimed_android_id, d.android_id, d.device_token, d.enrollment_complete
+       FROM device_recovery_codes rc
+       JOIN devices d ON d.id=rc.device_id
+       WHERE rc.code_hash=$1
+       LIMIT 1
+       FOR UPDATE OF rc, d`,
+      [hashRecoveryCode(normalizedCode)]
+    );
+    const row = lookup.rows[0];
+    if (!row) {
+      await client.query('ROLLBACK');
+      return res.status(401).json({ error: 'Código inválido.' });
+    }
+    // If the server committed but the response was lost, the same physical device
+    // may safely retry and receive its already-issued production credentials.
+    if (row.used_at) {
+      if (row.claimed_android_id !== normalizedAndroidId || !row.device_token || !row.enrollment_complete) {
+        await client.query('ROLLBACK');
+        return res.status(401).json({ error: 'Código ya utilizado por otro dispositivo o recuperación incompleta.' });
+      }
+      await client.query(
+        'UPDATE devices SET fcm_token=$1, updated_at=$2 WHERE id=$3',
+        [String(fcmToken), now(), row.device_id]
+      );
+      await client.query('COMMIT');
+      return res.json({
+        recovered: true,
+        deviceId: row.device_id,
+        deviceToken: row.device_token,
+        enrollmentComplete: true,
+        alreadyRecovered: true
+      });
+    }
+    if (new Date(row.expires_at).getTime() <= Date.now()) {
+      await client.query('ROLLBACK');
+      return res.status(401).json({ error: 'Código vencido.' });
+    }
+    if (row.enrollment_complete) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'El equipo ya completó el enrolamiento.' });
+    }
+    if (row.android_id && row.android_id !== normalizedAndroidId) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'El código fue emitido para otro Android ID.' });
+    }
+    const duplicate = await client.query(
+      'SELECT id FROM devices WHERE android_id=$1 AND id<>$2 LIMIT 1',
+      [normalizedAndroidId, row.device_id]
+    );
+    if (duplicate.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Este Android ID ya está asociado a otro registro de producción; requiere revisión administrativa.' });
+    }
+
+    const newDeviceToken = crypto.randomBytes(32).toString('hex');
+    const completedAt = now();
+    await client.query(
+      `UPDATE devices
+       SET device_token=$1, fcm_token=$2, android_id=$3,
+           device_name=COALESCE(NULLIF($4,''), device_name),
+           enrollment_complete=TRUE, device_owner_confirmed=TRUE,
+           enrollment_completed_at=COALESCE(enrollment_completed_at,$5),
+           updated_at=$5
+       WHERE id=$6`,
+      [newDeviceToken, String(fcmToken), normalizedAndroidId, String(deviceName || '').slice(0,160), completedAt, row.device_id]
+    );
+    await client.query(
+      'UPDATE device_recovery_codes SET used_at=$1, claimed_android_id=$2 WHERE id=$3',
+      [completedAt, normalizedAndroidId, row.recovery_id]
+    );
+    await client.query(
+      'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+      [id(), 'DEVICE_RECOVERED_TO_PRODUCTION', 'device', row.device_id, 'Credenciales rotadas mediante código temporal; Device Owner y FCM confirmados', completedAt]
+    );
+    await client.query(
+      'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+      [id(), 'DEVICE_ENROLLMENT_COMPLETED', 'device', row.device_id, completedAt, completedAt]
+    );
+    await client.query('COMMIT');
+    res.json({
+      recovered: true,
+      deviceId: row.device_id,
+      deviceToken: newDeviceToken,
+      enrollmentComplete: true
+    });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(e);
+  } finally {
+    client.release();
+  }
 });
 
 app.post('/api/device/enroll', async (req, res, next) => {
