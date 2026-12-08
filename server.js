@@ -219,15 +219,6 @@ const audit = (action, entity, entityId, details = '') =>
     [id(), action, entity, entityId, details, now()]
   );
 
-// ADB enrollment sessions preserved from the wireless-enrollment service.
-const ENROLLMENT_TTL_MS = 15 * 60 * 1000;
-const ENROLLMENT_STATES = new Set(['CREATED','PAIRING','CONNECTED','INSPECTED','APK_DOWNLOADING','APK_INSTALLED','OWNER_SET','VERIFIED','FAILED','CANCELLED']);
-function enrollmentAgent(req,res,next){
- const bearer=(req.headers.authorization||'').replace(/^Bearer\\s+/i,'');
- if(!bearer||bearer.length>256)return res.status(401).json({error:'Enrollment authorization required'});
- req.enrollmentTokenHash=crypto.createHash('sha256').update(bearer).digest('hex'); next();
-}
-
 function admin(req, res, next) {
   const h = req.headers.authorization || '';
   try {
