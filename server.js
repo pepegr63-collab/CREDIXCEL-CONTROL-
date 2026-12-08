@@ -5,6 +5,8 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { cert, getApps, initializeApp } from 'firebase-admin/app';
+import { getMessaging } from 'firebase-admin/messaging';
 
 const { Pool } = pg;
 const app = express();
@@ -19,18 +21,100 @@ if (!process.env.DATABASE_URL || !process.env.ADMIN_SECRET || !process.env.ADMIN
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: { rejectUnauthorized: false }
+  // Render Postgres uses SSL by default; isolated CI PostgreSQL can disable it explicitly.
+  ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false }
 });
+
+let firebaseMessaging = null;
+try {
+  const rawServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (rawServiceAccount) {
+    const serviceAccount = JSON.parse(rawServiceAccount);
+    if (serviceAccount.project_id !== 'credixcel-control') {
+      throw new Error('El proyecto Firebase no coincide con credixcel-control.');
+    }
+    const appFirebase = getApps()[0] || initializeApp({
+      credential: cert(serviceAccount),
+      projectId: serviceAccount.project_id
+    });
+    firebaseMessaging = getMessaging(appFirebase);
+  }
+} catch (error) {
+  console.error('Firebase Admin no pudo inicializarse:', error.message);
+}
+
 
 const now = () => new Date().toISOString();
 const id = () => crypto.randomUUID();
+const hashRecoveryCode = value => crypto.createHash('sha256').update(String(value)).digest('hex');
+const hashConfigPassword = (password, salt) => crypto.scryptSync(String(password), salt, 64).toString('hex');
+function normalizeImei(value) {
+  return String(value || '').replace(/[\s-]/g, '');
+}
+
+function validImei(value) {
+  if (!/^\d{15}$/.test(value)) return false;
+
+  let sum = 0;
+
+  for (let i = 0; i < 15; i++) {
+    let digit = Number(value[i]);
+
+    if (i % 2 === 1) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+
+    sum += digit;
+  }
+
+  return sum % 10 === 0;
+}
+const DEFAULT_LOCK_MESSAGE = Object.freeze({
+  screenTitle: 'CREDIXCEL CONTROL',
+  title: 'CREDIXCEL CONTROL DISPOSITIVO ADMINISTRADO',
+  body: 'Este equipo tiene una restricción administrativa de CREDIXCEL.',
+  instructions: 'La liberación requiere una orden UNLOCK_DEVICE autenticada desde el panel.'
+});
+
+async function notifyDevicesGlobalLockMessageChanged() {
+  if (!firebaseMessaging) {
+    return { configured: false, targeted: 0, sent: 0, failed: 0 };
+  }
+  const result = await pool.query(
+    "SELECT id, fcm_token FROM devices WHERE fcm_token IS NOT NULL AND fcm_token <> ''"
+  );
+  const outcomes = await Promise.allSettled(result.rows.map(device => firebaseMessaging.send({
+    token: device.fcm_token,
+    data: { action: 'UPDATE_LOCK_MESSAGE', deviceId: device.id },
+    android: { priority: 'high' }
+  })));
+  return {
+    configured: true,
+    targeted: result.rows.length,
+    sent: outcomes.filter(item => item.status === 'fulfilled').length,
+    failed: outcomes.filter(item => item.status === 'rejected').length
+  };
+}
+
+async function getGlobalLockMessage() {
+  const result = await pool.query("SELECT value FROM global_settings WHERE key='lock_screen_message' LIMIT 1");
+  const value = result.rows[0]?.value || DEFAULT_LOCK_MESSAGE;
+  return {
+    screenTitle: String(value.screenTitle || DEFAULT_LOCK_MESSAGE.screenTitle),
+    title: String(value.title || DEFAULT_LOCK_MESSAGE.title),
+    body: String(value.body || DEFAULT_LOCK_MESSAGE.body),
+    instructions: String(value.instructions || DEFAULT_LOCK_MESSAGE.instructions)
+  };
+}
 
 async function initDb() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS clients (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT,
-      email TEXT, created_at TEXT NOT NULL
+      email TEXT, created_at TEXT NOT NULL, duplicate_of TEXT
     );
+    ALTER TABLE clients ADD COLUMN IF NOT EXISTS duplicate_of TEXT;
     CREATE TABLE IF NOT EXISTS contracts (
       id TEXT PRIMARY KEY, client_id TEXT NOT NULL, device_id TEXT,
       total_amount DOUBLE PRECISION DEFAULT 0,
@@ -49,36 +133,100 @@ async function initDb() {
       status TEXT DEFAULT 'ACTIVE', message TEXT,
       uninstall_blocked INTEGER DEFAULT 0, updated_at TEXT
     );
-    CREATE TABLE IF NOT EXISTS enrollment_sessions (
-      id TEXT PRIMARY KEY, device_id TEXT NOT NULL,
-      token_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'CREATED',
-      created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL, target_model TEXT,
-      android_version TEXT, apk_sha256 TEXT, result TEXT
-    );
     CREATE TABLE IF NOT EXISTS audit (
       id TEXT PRIMARY KEY, action TEXT NOT NULL, entity TEXT,
       entity_id TEXT, details TEXT, created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS global_settings (
+      key TEXT PRIMARY KEY,
+      value JSONB NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS client_creation_requests (
+      request_key TEXT PRIMARY KEY,
+      payload_hash TEXT NOT NULL,
+      client_id TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
+
+  await pool.query(
+    "INSERT INTO global_settings(key,value,updated_at) VALUES('lock_screen_message',$1::jsonb,$2) ON CONFLICT(key) DO NOTHING",
+    [JSON.stringify(DEFAULT_LOCK_MESSAGE), now()]
+  );
+
   await pool.query(`
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS imei_1 TEXT;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS imei_2 TEXT;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS imei_source TEXT DEFAULT 'manual';
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS imei_updated_at TEXT;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS fcm_token TEXT;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_complete BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_owner_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_completed_at TEXT;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_status TEXT DEFAULT 'PENDING';
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS owner_confirmed BOOLEAN DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_model TEXT;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS android_version TEXT;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS apk_sha256 TEXT;
-    ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_complete BOOLEAN NOT NULL DEFAULT FALSE;
-    ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_owner_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
-    ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_completed_at TEXT;
-    ALTER TABLE devices ADD COLUMN IF NOT EXISTS fcm_token TEXT;
+    CREATE TABLE IF NOT EXISTS enrollment_sessions (
+      id TEXT PRIMARY KEY, device_id TEXT NOT NULL, token_hash TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'CREATED', created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      target_model TEXT, android_version TEXT, apk_sha256 TEXT, result TEXT
+    );
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS launcher_hidden BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS config_password_salt TEXT;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS config_password_hash TEXT;
+
+    CREATE TABLE IF NOT EXISTS device_commands (
+      id TEXT PRIMARY KEY,
+      device_id TEXT NOT NULL REFERENCES devices(id),
+      action TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      created_at TEXT NOT NULL,
+      sent_at TEXT,
+      completed_at TEXT,
+      result TEXT
+    );
+    CREATE INDEX IF NOT EXISTS device_commands_device_status_idx
+      ON device_commands(device_id, status, created_at);
+
+    CREATE TABLE IF NOT EXISTS device_recovery_codes (
+      id TEXT PRIMARY KEY,
+      device_id TEXT NOT NULL REFERENCES devices(id),
+      code_hash TEXT UNIQUE NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      claimed_android_id TEXT
+    );
+    ALTER TABLE device_recovery_codes ADD COLUMN IF NOT EXISTS claimed_android_id TEXT;
+    CREATE INDEX IF NOT EXISTS device_recovery_codes_device_idx
+      ON device_recovery_codes(device_id, used_at, expires_at);
+
+
+    CREATE UNIQUE INDEX IF NOT EXISTS devices_imei_1_unique
+    ON devices(imei_1) WHERE imei_1 IS NOT NULL AND imei_1 <> '';
+
+    CREATE UNIQUE INDEX IF NOT EXISTS devices_imei_2_unique
+    ON devices(imei_2) WHERE imei_2 IS NOT NULL AND imei_2 <> '';
   `);
 }
-
 const audit = (action, entity, entityId, details = '') =>
   pool.query(
     'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
     [id(), action, entity, entityId, details, now()]
   );
+
+// ADB enrollment sessions preserved from the wireless-enrollment service.
+const ENROLLMENT_TTL_MS = 15 * 60 * 1000;
+const ENROLLMENT_STATES = new Set(['CREATED','PAIRING','CONNECTED','INSPECTED','APK_DOWNLOADING','APK_INSTALLED','OWNER_SET','VERIFIED','FAILED','CANCELLED']);
+function enrollmentAgent(req,res,next){
+ const bearer=(req.headers.authorization||'').replace(/^Bearer\\s+/i,'');
+ if(!bearer||bearer.length>256)return res.status(401).json({error:'Enrollment authorization required'});
+ req.enrollmentTokenHash=crypto.createHash('sha256').update(bearer).digest('hex'); next();
+}
 
 function admin(req, res, next) {
   const h = req.headers.authorization || '';
@@ -100,6 +248,232 @@ app.post('/api/admin/login', (req, res) => {
   res.json({ token: jwt.sign({ role: 'admin' }, process.env.ADMIN_SECRET, { expiresIn: '8h' }) });
 });
 
+app.post('/api/admin/devices/:id/config-password', admin, async (req, res, next) => {
+  try {
+    const password = String(req.body?.password || '');
+    if (password.length < 8 || password.length > 128) {
+      return res.status(400).json({ error: 'La contraseña debe tener entre 8 y 128 caracteres.' });
+    }
+    const salt = crypto.randomBytes(16).toString('hex');
+    const passwordHash = hashConfigPassword(password, salt);
+    const result = await pool.query(
+      'UPDATE devices SET config_password_salt=$1, config_password_hash=$2, updated_at=$3 WHERE id=$4',
+      [salt, passwordHash, now(), req.params.id]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: 'Equipo no encontrado.' });
+    await audit('DEVICE_CONFIG_PASSWORD_CHANGED', 'device', req.params.id, 'Contraseña administrativa individual actualizada');
+    res.json({ saved: true, configured: true });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/device/config/verify', async (req, res, next) => {
+  try {
+    const { deviceId, deviceToken, password } = req.body || {};
+    if (!deviceId || !deviceToken || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Credenciales incompletas.' });
+    }
+    const result = await pool.query(
+      'SELECT config_password_salt, config_password_hash FROM devices WHERE id=$1 AND device_token=$2',
+      [deviceId, deviceToken]
+    );
+    const row = result.rows[0];
+    if (!row) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+    if (!row.config_password_hash || !row.config_password_salt) {
+      return res.status(409).json({ error: 'El administrador todavía no configuró la contraseña de este equipo.' });
+    }
+    const actual = Buffer.from(hashConfigPassword(password, row.config_password_salt), 'hex');
+    const expected = Buffer.from(row.config_password_hash, 'hex');
+    const valid = actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+    if (!valid) {
+      await audit('DEVICE_CONFIG_PASSWORD_REJECTED', 'device', deviceId, 'Intento de acceso administrativo rechazado');
+      return res.status(403).json({ error: 'Contraseña incorrecta.' });
+    }
+    await audit('DEVICE_CONFIG_PASSWORD_ACCEPTED', 'device', deviceId, 'Acceso administrativo autorizado');
+    res.json({ valid: true });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/admin/devices/:id/visibility', admin, async (req, res, next) => {
+  try {
+    const visible = req.body?.visible;
+    if (typeof visible !== 'boolean') return res.status(400).json({ error: 'visible debe ser true o false.' });
+    if (!firebaseMessaging) return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado.' });
+    const found = await pool.query('SELECT id, fcm_token, enrollment_complete FROM devices WHERE id=$1', [req.params.id]);
+    const device = found.rows[0];
+    if (!device) return res.status(404).json({ error: 'Equipo no encontrado.' });
+    if (!device.enrollment_complete || !device.fcm_token) {
+      return res.status(409).json({ error: 'Se requiere enrolamiento confirmado y token FCM registrado.' });
+    }
+    const action = visible ? 'SHOW_APP' : 'HIDE_APP';
+    const pending = await pool.query(
+      "SELECT id FROM device_commands WHERE device_id=$1 AND action IN ('HIDE_APP','SHOW_APP') AND status IN ('SENT','PROCESSING') LIMIT 1",
+      [device.id]
+    );
+    if (pending.rowCount) return res.status(409).json({ error: 'Ya existe una orden de visibilidad pendiente.' });
+    const commandId = id();
+    await pool.query(
+      'INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at) VALUES($1,$2,$3,$4,$5,$5)',
+      [commandId, device.id, action, 'SENT', now()]
+    );
+    try {
+      await firebaseMessaging.send({
+        token: device.fcm_token,
+        data: { commandId, deviceId: device.id, action },
+        android: { priority: 'high' }
+      });
+      await audit(visible ? 'DEVICE_APP_SHOW_SENT' : 'DEVICE_APP_HIDE_SENT', 'device', device.id, commandId);
+      res.json({ queued: true, commandId, action, message: visible ? 'Orden para mostrar el icono enviada.' : 'Orden para ocultar el icono enviada.' });
+    } catch (sendError) {
+      await pool.query("UPDATE device_commands SET status='FAILED', completed_at=$1, result=$2 WHERE id=$3",
+        [now(), String(sendError.message).slice(0, 500), commandId]);
+      throw sendError;
+    }
+  } catch (e) { next(e); }
+});
+
+app.post('/api/admin/devices/:id/recovery-code', admin, async (req, res, next) => {
+  try {
+    const found = await pool.query(
+      'SELECT id, enrollment_complete FROM devices WHERE id=$1',
+      [req.params.id]
+    );
+    const device = found.rows[0];
+    if (!device) return res.status(404).json({ error: 'Equipo no encontrado.' });
+    if (device.enrollment_complete) {
+      return res.status(409).json({ error: 'El equipo ya tiene enrolamiento confirmado; no necesita migración.' });
+    }
+
+    const code = crypto.randomBytes(8).toString('hex').toUpperCase();
+    const createdAt = now();
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    await pool.query(
+      'UPDATE device_recovery_codes SET used_at=$1 WHERE device_id=$2 AND used_at IS NULL',
+      [createdAt, device.id]
+    );
+    await pool.query(
+      'INSERT INTO device_recovery_codes(id,device_id,code_hash,created_at,expires_at) VALUES($1,$2,$3,$4,$5)',
+      [id(), device.id, hashRecoveryCode(code), createdAt, expiresAt]
+    );
+    await audit('DEVICE_RECOVERY_CODE_ISSUED', 'device', device.id, 'Código temporal de migración a producción emitido');
+    res.json({
+      code,
+      expiresAt,
+      message: 'Código de un solo uso. Vence en 15 minutos y solo autoriza este equipo del panel principal.'
+    });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/device/recovery/claim', async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const {
+      recoveryCode, androidId, deviceName, fcmToken, deviceOwner, adminActive
+    } = req.body || {};
+    const normalizedCode = String(recoveryCode || '').trim().toUpperCase();
+    const normalizedAndroidId = String(androidId || '').trim();
+    if (!/^[A-F0-9]{16}$/.test(normalizedCode) || !normalizedAndroidId || normalizedAndroidId === 'unknown' || !fcmToken) {
+      return res.status(400).json({ error: 'Código de recuperación o identidad del dispositivo incompletos.' });
+    }
+    if (deviceOwner !== true || adminActive !== true) {
+      return res.status(409).json({ error: 'La recuperación requiere Device Owner y administrador Android activos.' });
+    }
+
+    await client.query('BEGIN');
+    const lookup = await client.query(
+      `SELECT rc.id AS recovery_id, rc.device_id, rc.expires_at, rc.used_at,
+              rc.claimed_android_id, d.android_id, d.device_token, d.enrollment_complete
+       FROM device_recovery_codes rc
+       JOIN devices d ON d.id=rc.device_id
+       WHERE rc.code_hash=$1
+       LIMIT 1
+       FOR UPDATE OF rc, d`,
+      [hashRecoveryCode(normalizedCode)]
+    );
+    const row = lookup.rows[0];
+    if (!row) {
+      await client.query('ROLLBACK');
+      return res.status(401).json({ error: 'Código inválido.' });
+    }
+    // If the server committed but the response was lost, the same physical device
+    // may safely retry and receive its already-issued production credentials.
+    if (row.used_at) {
+      if (row.claimed_android_id !== normalizedAndroidId || !row.device_token || !row.enrollment_complete) {
+        await client.query('ROLLBACK');
+        return res.status(401).json({ error: 'Código ya utilizado por otro dispositivo o recuperación incompleta.' });
+      }
+      await client.query(
+        'UPDATE devices SET fcm_token=$1, updated_at=$2 WHERE id=$3',
+        [String(fcmToken), now(), row.device_id]
+      );
+      await client.query('COMMIT');
+      return res.json({
+        recovered: true,
+        deviceId: row.device_id,
+        deviceToken: row.device_token,
+        enrollmentComplete: true,
+        alreadyRecovered: true
+      });
+    }
+    if (new Date(row.expires_at).getTime() <= Date.now()) {
+      await client.query('ROLLBACK');
+      return res.status(401).json({ error: 'Código vencido.' });
+    }
+    if (row.enrollment_complete) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'El equipo ya completó el enrolamiento.' });
+    }
+    if (row.android_id && row.android_id !== normalizedAndroidId) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'El código fue emitido para otro Android ID.' });
+    }
+    const duplicate = await client.query(
+      'SELECT id FROM devices WHERE android_id=$1 AND id<>$2 LIMIT 1',
+      [normalizedAndroidId, row.device_id]
+    );
+    if (duplicate.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Este Android ID ya está asociado a otro registro de producción; requiere revisión administrativa.' });
+    }
+
+    const newDeviceToken = crypto.randomBytes(32).toString('hex');
+    const completedAt = now();
+    await client.query(
+      `UPDATE devices
+       SET device_token=$1, fcm_token=$2, android_id=$3,
+           device_name=COALESCE(NULLIF($4,''), device_name),
+           enrollment_complete=TRUE, device_owner_confirmed=TRUE,
+           enrollment_completed_at=COALESCE(enrollment_completed_at,$5),
+           updated_at=$5
+       WHERE id=$6`,
+      [newDeviceToken, String(fcmToken), normalizedAndroidId, String(deviceName || '').slice(0,160), completedAt, row.device_id]
+    );
+    await client.query(
+      'UPDATE device_recovery_codes SET used_at=$1, claimed_android_id=$2 WHERE id=$3',
+      [completedAt, normalizedAndroidId, row.recovery_id]
+    );
+    await client.query(
+      'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+      [id(), 'DEVICE_RECOVERED_TO_PRODUCTION', 'device', row.device_id, 'Credenciales rotadas mediante código temporal; Device Owner y FCM confirmados', completedAt]
+    );
+    await client.query(
+      'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+      [id(), 'DEVICE_ENROLLMENT_COMPLETED', 'device', row.device_id, completedAt, completedAt]
+    );
+    await client.query('COMMIT');
+    res.json({
+      recovered: true,
+      deviceId: row.device_id,
+      deviceToken: newDeviceToken,
+      enrollmentComplete: true
+    });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(e);
+  } finally {
+    client.release();
+  }
+});
+
 app.post('/api/device/enroll', async (req, res, next) => {
   try {
     const { enrollmentCode, deviceName, androidId } = req.body || {};
@@ -113,25 +487,16 @@ app.post('/api/device/enroll', async (req, res, next) => {
       [token, deviceName || null, androidId || null, now(), row.id]
     );
     await audit('DEVICE_ENROLLED', 'device', row.id, deviceName || '');
-    res.json({ deviceId: row.id, deviceToken: token, status: row.status, message: row.message || '', uninstallBlocked: Boolean(row.uninstall_blocked) });
+    const lockMessage = await getGlobalLockMessage();
+    res.json({
+      deviceId: row.id, deviceToken: token, status: row.status,
+      message: row.message || '', lockMessage,
+      lockMessageText: [lockMessage.screenTitle, lockMessage.title, lockMessage.body, lockMessage.instructions].join('\n'),
+      uninstallBlocked: Boolean(row.uninstall_blocked)
+    });
   } catch (e) { next(e); }
 });
 
-app.post('/api/device/sync', async (req, res, next) => {
-  try {
-    const { deviceId, deviceToken } = req.body || {};
-    const result = await pool.query(
-      `SELECT d.*, c.status AS contract_status
-       FROM devices d LEFT JOIN contracts c ON c.device_id=d.id
-       WHERE d.id=$1 AND d.device_token=$2`,
-      [deviceId, deviceToken]
-    );
-    const row = result.rows[0];
-    if (!row) return res.status(401).json({ error: 'Unauthorized device' });
-    await pool.query('UPDATE devices SET updated_at=$1 WHERE id=$2', [now(), deviceId]);
-    res.json({ deviceId: row.id, status: row.status, message: row.message || '', uninstallBlocked: Boolean(row.uninstall_blocked), contractStatus: row.contract_status || 'UNKNOWN', enrollmentComplete: Boolean(row.enrollment_complete), updatedAt: row.updated_at });
-  } catch (e) { next(e); }
-});
 
 app.post('/api/device/fcm-token', async (req, res, next) => {
   try {
@@ -165,9 +530,185 @@ app.post('/api/device/enrollment/complete', async (req, res, next) => {
        RETURNING id, enrollment_complete, enrollment_completed_at`,
       [completedAt, deviceId, deviceToken]
     );
-    if (!result.rowCount) return res.status(401).json({ error: 'Dispositivo no autorizado o token inválido.' });
+    if (!result.rowCount) return res.status(401).json({ error: 'Dispositivo no autorizado o token inválido, o FCM aún no registrado.' });
     await audit('DEVICE_ENROLLMENT_COMPLETED', 'device', deviceId, result.rows[0].enrollment_completed_at);
     res.json({ completed: true, enrollmentComplete: true, completedAt: result.rows[0].enrollment_completed_at });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/device/commands/claim', async (req, res, next) => {
+  try {
+    const { deviceId, deviceToken, commandId } = req.body || {};
+    const device = await pool.query(
+      'SELECT id FROM devices WHERE id=$1 AND device_token=$2',
+      [deviceId, deviceToken]
+    );
+    if (!device.rowCount) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+    const result = await pool.query(
+      `UPDATE device_commands SET status='PROCESSING'
+       WHERE id=$1 AND device_id=$2 AND status='SENT'
+       RETURNING id, action`,
+      [commandId, deviceId]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: 'Orden no disponible.' });
+    res.json({ commandId: result.rows[0].id, action: result.rows[0].action });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/device/commands/ack', async (req, res, next) => {
+  try {
+    const { deviceId, deviceToken, commandId, success, result = '' } = req.body || {};
+    const device = await pool.query(
+      'SELECT id FROM devices WHERE id=$1 AND device_token=$2',
+      [deviceId, deviceToken]
+    );
+    if (!device.rowCount) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+
+    const command = await pool.query(
+      'SELECT action, status, result FROM device_commands WHERE id=$1 AND device_id=$2',
+      [commandId, deviceId]
+    );
+    if (!command.rowCount) return res.status(404).json({ error: 'Orden no encontrada.' });
+
+    const ok = success === true;
+    const finalStatus = ok ? 'EXECUTED' : 'FAILED';
+    const safeResult = String(result).slice(0, 500);
+
+    // An ACK whose response was lost may be safely retried by the device.
+    if (command.rows[0].status !== 'PROCESSING') {
+      if (command.rows[0].status === finalStatus && command.rows[0].result === safeResult) {
+        return res.json({ acknowledged: true, status: finalStatus, idempotent: true });
+      }
+      return res.status(409).json({ error: 'La orden ya fue finalizada con otro resultado.' });
+    }
+
+    await pool.query(
+      'UPDATE device_commands SET status=$1, completed_at=$2, result=$3 WHERE id=$4',
+      [finalStatus, now(), safeResult, commandId]
+    );
+
+    if (ok && command.rows[0].action === 'HIDE_APP') {
+      await pool.query('UPDATE devices SET launcher_hidden=TRUE, updated_at=$1 WHERE id=$2', [now(), deviceId]);
+    }
+    if (ok && command.rows[0].action === 'SHOW_APP') {
+      await pool.query('UPDATE devices SET launcher_hidden=FALSE, updated_at=$1 WHERE id=$2', [now(), deviceId]);
+    }
+
+    if (ok && command.rows[0].action === 'UNLOCK_DEVICE') {
+      // Revalidate the contract at execution time, not only when the admin queued the command.
+      const activeContract = await pool.query(
+        "SELECT id FROM contracts WHERE device_id=$1 AND status='ACTIVE' ORDER BY created_at DESC, id DESC LIMIT 1",
+        [deviceId]
+      );
+      const currentDevice = await pool.query(
+        'SELECT status FROM devices WHERE id=$1',
+        [deviceId]
+      );
+      if (!activeContract.rowCount || !currentDevice.rowCount || currentDevice.rows[0].status !== 'LOCKED') {
+        const reason = !activeContract.rowCount
+          ? 'Contrato ya no está ACTIVE; liberación rechazada.'
+          : 'El dispositivo ya no está confirmado como LOCKED; liberación rechazada.';
+        await pool.query(
+          "UPDATE device_commands SET status='FAILED', completed_at=$1, result=$2 WHERE id=$3",
+          [now(), reason, commandId]
+        );
+        await audit('DEVICE_UNLOCK_REJECTED', 'device', deviceId, reason);
+        return res.status(409).json({ error: reason });
+      }
+    }
+
+    if (ok && command.rows[0].action === 'LOCK_DEVICE') {
+      await pool.query(
+        "UPDATE devices SET status='LOCKED', message='Pantalla administrativa CREDIXCEL confirmada por el dispositivo', updated_at=$1 WHERE id=$2",
+        [now(), deviceId]
+      );
+      await audit('DEVICE_LOCKED_REMOTE', 'device', deviceId, commandId);
+    } else if (ok && command.rows[0].action === 'UNLOCK_DEVICE') {
+      await pool.query(
+        "UPDATE devices SET status='ACTIVE', message='Liberación administrativa CREDIXCEL confirmada por el dispositivo', updated_at=$1 WHERE id=$2",
+        [now(), deviceId]
+      );
+      await audit('DEVICE_UNLOCKED_REMOTE', 'device', deviceId, commandId);
+    } else if (ok && command.rows[0].action === 'PING') {
+      // PING only proves FCM delivery + authenticated claim/ACK. It never changes device state.
+      await audit('DEVICE_PING_ACKNOWLEDGED', 'device', deviceId, commandId);
+    } else if (!ok) {
+      await audit('DEVICE_COMMAND_FAILED', 'device', deviceId, safeResult);
+    }
+    res.json({ acknowledged: true, status: finalStatus });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/device/sync', async (req, res, next) => {
+  try {
+    const { deviceId, deviceToken } = req.body || {};
+    const result = await pool.query(
+      `SELECT d.*, c.status AS contract_status
+       FROM devices d
+       LEFT JOIN LATERAL (
+         SELECT status FROM contracts
+         WHERE device_id=d.id
+         ORDER BY created_at DESC, id DESC LIMIT 1
+       ) c ON TRUE
+       WHERE d.id=$1 AND d.device_token=$2`,
+      [deviceId, deviceToken]
+    );
+    const row = result.rows[0];
+    if (!row) return res.status(401).json({ error: 'Unauthorized device' });
+    await pool.query('UPDATE devices SET updated_at=$1 WHERE id=$2', [now(), deviceId]);
+    const lockMessage = await getGlobalLockMessage();
+    res.json({
+      deviceId: row.id, status: row.status, message: row.message || '',
+      lockMessage,
+      lockMessageText: [lockMessage.screenTitle, lockMessage.title, lockMessage.body, lockMessage.instructions].join('\n'),
+      uninstallBlocked: Boolean(row.uninstall_blocked),
+      contractStatus: row.contract_status || 'NONE', enrollmentComplete: Boolean(row.enrollment_complete), updatedAt: row.updated_at
+    });
+  } catch (e) { next(e); }
+});
+
+app.get('/api/admin/lock-message', admin, async (req, res, next) => {
+  try { res.json(await getGlobalLockMessage()); }
+  catch (e) { next(e); }
+});
+
+app.put('/api/admin/lock-message', admin, async (req, res, next) => {
+  try {
+    const input = req.body || {};
+    const value = {
+      screenTitle: String(input.screenTitle || '').trim(),
+      title: String(input.title || '').trim(),
+      body: String(input.body || '').trim(),
+      instructions: String(input.instructions || '').trim()
+    };
+    const limits = { screenTitle: 80, title: 120, body: 1000, instructions: 1000 };
+    for (const [field, limit] of Object.entries(limits)) {
+      if (!value[field]) return res.status(400).json({ error: 'El campo ' + field + ' no puede estar vacío.' });
+      if (value[field].length > limit) return res.status(400).json({ error: 'El campo ' + field + ' supera el límite de ' + limit + ' caracteres.' });
+    }
+    await pool.query(
+      `INSERT INTO global_settings(key,value,updated_at)
+       VALUES('lock_screen_message',$1::jsonb,$2)
+       ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_at=EXCLUDED.updated_at`,
+      [JSON.stringify(value), now()]
+    );
+    await audit('GLOBAL_LOCK_MESSAGE_UPDATED', 'settings', 'lock_screen_message');
+    const notifications = await notifyDevicesGlobalLockMessageChanged();
+    res.json({ saved: true, message: value, notifications });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/admin/lock-message/reset', admin, async (req, res, next) => {
+  try {
+    await pool.query(
+      `INSERT INTO global_settings(key,value,updated_at)
+       VALUES('lock_screen_message',$1::jsonb,$2)
+       ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value, updated_at=EXCLUDED.updated_at`,
+      [JSON.stringify(DEFAULT_LOCK_MESSAGE), now()]
+    );
+    await audit('GLOBAL_LOCK_MESSAGE_RESET', 'settings', 'lock_screen_message');
+    const notifications = await notifyDevicesGlobalLockMessageChanged();
+    res.json({ saved: true, message: DEFAULT_LOCK_MESSAGE, notifications });
   } catch (e) { next(e); }
 });
 
@@ -175,7 +716,7 @@ app.get('/api/admin/dashboard', admin, async (req, res, next) => {
   try {
     const q = await pool.query(`
       SELECT
-        (SELECT COUNT(*) FROM clients) AS clients,
+        (SELECT COUNT(*) FROM clients WHERE duplicate_of IS NULL) AS clients,
         (SELECT COUNT(*) FROM devices) AS devices,
         (SELECT COUNT(*) FROM devices WHERE status='ACTIVE') AS active,
         (SELECT COUNT(*) FROM devices WHERE status='PAYMENT_DUE') AS due,
@@ -190,12 +731,53 @@ app.get('/api/admin/dashboard', admin, async (req, res, next) => {
 app.get('/api/admin/devices', admin, async (req, res, next) => {
   try {
     const r = await pool.query(`
-      SELECT d.*, c.name AS client_name, c.id AS client_id,
-      ct.id AS contract_id, ct.status AS contract_status
-      FROM devices d LEFT JOIN contracts ct ON ct.device_id=d.id
-      LEFT JOIN clients c ON c.id=ct.client_id ORDER BY d.updated_at DESC
+      SELECT d.*, (d.fcm_token IS NOT NULL AND d.fcm_token <> '') AS fcm_registered,
+      enrollment.enrolled_at,
+      c.name AS client_name, c.phone AS client_phone, c.id AS client_id,
+      ct.id AS contract_id, ct.status AS contract_status,
+      (
+        d.status='LOCKED' AND (
+          SELECT cmd.action
+          FROM device_commands cmd
+          WHERE cmd.device_id=d.id
+            AND cmd.action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
+            AND cmd.status='EXECUTED'
+          ORDER BY cmd.created_at DESC, cmd.id DESC
+          LIMIT 1
+        )='LOCK_DEVICE'
+      ) AS unlock_ready,
+      pending.id AS pending_command_id,
+      pending.action AS pending_command_action,
+      pending.status AS pending_command_status
+      FROM devices d
+      LEFT JOIN LATERAL (
+        SELECT id, action, status
+        FROM device_commands
+        WHERE device_id=d.id
+          AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
+          AND status IN ('SENT','PROCESSING')
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+      ) pending ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT id, client_id, status
+        FROM contracts
+        WHERE device_id=d.id
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+      ) ct ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT MAX(created_at) AS enrolled_at
+        FROM audit
+        WHERE entity='device' AND entity_id=d.id AND action='DEVICE_ENROLLED'
+      ) enrollment ON TRUE
+      LEFT JOIN clients c ON c.id=ct.client_id
+      ORDER BY enrollment.enrolled_at DESC NULLS LAST, d.updated_at DESC
     `);
-    res.json(r.rows);
+    res.json(r.rows.map(({ config_password_salt, config_password_hash, ...device }) => ({
+      ...device,
+      config_password_configured: Boolean(config_password_hash && config_password_salt)
+    })));
   } catch (e) { next(e); }
 });
 
@@ -205,6 +787,226 @@ app.post('/api/admin/devices', admin, async (req, res, next) => {
     await pool.query('INSERT INTO devices(id,enrollment_code,updated_at) VALUES($1,$2,$3)', [deviceId, code, now()]);
     await audit('DEVICE_CREATED', 'device', deviceId, code);
     res.json({ id: deviceId, enrollmentCode: code });
+  } catch (e) { next(e); }
+});
+app.put('/api/admin/devices/:id/imei', admin, async (req, res, next) => {
+  try {
+    const imei1 = normalizeImei(req.body.imei1);
+    const imei2 = normalizeImei(req.body.imei2);
+
+    if ((imei1 && !validImei(imei1)) || (imei2 && !validImei(imei2))) {
+      return res.status(400).json({ error: 'Cada IMEI debe tener 15 dígitos válidos.' });
+    }
+
+    if (imei1 && imei2 && imei1 === imei2) {
+      return res.status(400).json({ error: 'IMEI 1 e IMEI 2 deben ser diferentes.' });
+    }
+
+    const exists = await pool.query(
+      `SELECT id FROM devices
+       WHERE id <> $1 AND (
+         ($2 <> '' AND (imei_1 = $2 OR imei_2 = $2))
+         OR ($3 <> '' AND (imei_1 = $3 OR imei_2 = $3))
+       ) LIMIT 1`,
+      [req.params.id, imei1, imei2]
+    );
+
+    if (exists.rowCount) {
+      return res.status(409).json({ error: 'Ese IMEI ya está registrado en otro equipo.' });
+    }
+
+    const result = await pool.query(
+      `UPDATE devices
+       SET imei_1 = $1, imei_2 = $2,
+           imei_source = 'manual',
+           imei_updated_at = $3,
+           updated_at = $3
+       WHERE id = $4`,
+      [imei1 || null, imei2 || null, now(), req.params.id]
+    );
+
+    if (!result.rowCount) {
+      return res.status(404).json({ error: 'Equipo no encontrado.' });
+    }
+
+    await audit('DEVICE_IMEI_UPDATED', 'device', req.params.id, 'IMEI actualizado');
+    res.json({ updated: result.rowCount });
+  } catch (e) {
+    if (e.code === '23505') {
+      return res.status(409).json({ error: 'Ese IMEI ya está registrado.' });
+    }
+    next(e);
+  }
+});
+
+app.post('/api/admin/devices/:id/lock', admin, async (req, res, next) => {
+  try {
+    const found = await pool.query(
+      'SELECT id, status, fcm_token FROM devices WHERE id=$1',
+      [req.params.id]
+    );
+    const device = found.rows[0];
+    if (!device) return res.status(404).json({ error: 'Equipo no encontrado.' });
+    if (!['ACTIVE', 'PAYMENT_DUE'].includes(device.status)) {
+      return res.status(409).json({ error: 'El equipo no está en un estado que permita esta orden.' });
+    }
+    const pendingCommand = await pool.query(
+      `SELECT id FROM device_commands
+       WHERE device_id=$1
+         AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
+         AND status IN ('SENT','PROCESSING')
+       LIMIT 1`,
+      [device.id]
+    );
+    if (pendingCommand.rowCount) {
+      return res.status(409).json({ error: 'Ya existe una orden de bloqueo o liberación pendiente. Espera la confirmación del equipo antes de enviar otra.' });
+    }
+    if (!device.fcm_token) {
+      return res.status(409).json({ error: 'El equipo todavía no ha registrado su token FCM. Abre la aplicación y sincroniza.' });
+    }
+    if (!firebaseMessaging) {
+      return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado en el servidor.' });
+    }
+
+    const commandId = id();
+    await pool.query(
+      "INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at) VALUES($1,$2,'LOCK_DEVICE','SENT',$3,$3)",
+      [commandId, device.id, now()]
+    );
+    try {
+      await firebaseMessaging.send({
+        token: device.fcm_token,
+        data: { commandId, deviceId: device.id, action: 'LOCK_DEVICE' },
+        android: { priority: 'high' }
+      });
+      await audit('DEVICE_LOCK_COMMAND_SENT', 'device', device.id, commandId);
+      res.json({ queued: true, commandId, message: 'Orden enviada; el estado cambiará cuando el equipo confirme la ejecución.' });
+    } catch (sendError) {
+      await pool.query(
+        "UPDATE device_commands SET status='FAILED', completed_at=$1, result=$2 WHERE id=$3",
+        [now(), String(sendError.message).slice(0, 500), commandId]
+      );
+      await audit('DEVICE_LOCK_COMMAND_SEND_FAILED', 'device', device.id, String(sendError.message).slice(0, 300));
+      res.status(502).json({ error: 'No se pudo enviar la notificación al dispositivo.' });
+    }
+  } catch (e) { next(e); }
+});
+
+app.post('/api/admin/devices/:id/unlock', admin, async (req, res, next) => {
+  try {
+    const found = await pool.query(
+      'SELECT id, status, fcm_token FROM devices WHERE id=$1',
+      [req.params.id]
+    );
+    const device = found.rows[0];
+    if (!device) return res.status(404).json({ error: 'Equipo no encontrado.' });
+    if (device.status !== 'LOCKED') {
+      return res.status(409).json({ error: 'Solo se puede liberar un equipo cuyo estado confirmado sea LOCKED.' });
+    }
+    if (!device.fcm_token) {
+      return res.status(409).json({ error: 'El equipo todavía no ha registrado su token FCM.' });
+    }
+
+    const contract = await pool.query(
+      "SELECT id FROM contracts WHERE device_id=$1 AND status='ACTIVE' ORDER BY created_at DESC, id DESC LIMIT 1",
+      [device.id]
+    );
+    if (!contract.rowCount) {
+      return res.status(409).json({ error: 'La liberación requiere un contrato ACTIVE asociado a este equipo.' });
+    }
+
+    const lastConfirmedAction = await pool.query(
+      `SELECT action
+       FROM device_commands
+       WHERE device_id=$1
+         AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
+         AND status='EXECUTED'
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1`,
+      [device.id]
+    );
+    if (!lastConfirmedAction.rowCount || lastConfirmedAction.rows[0].action !== 'LOCK_DEVICE') {
+      return res.status(409).json({ error: 'No existe un bloqueo remoto confirmado vigente para este equipo.' });
+    }
+
+    const pendingCommand = await pool.query(
+      `SELECT id FROM device_commands
+       WHERE device_id=$1
+         AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
+         AND status IN ('SENT','PROCESSING')
+       LIMIT 1`,
+      [device.id]
+    );
+    if (pendingCommand.rowCount) {
+      return res.status(409).json({ error: 'Ya existe una orden de bloqueo o liberación pendiente para este equipo.' });
+    }
+    if (!firebaseMessaging) {
+      return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado en el servidor.' });
+    }
+
+    const commandId = id();
+    await pool.query(
+      "INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at) VALUES($1,$2,'UNLOCK_DEVICE','SENT',$3,$3)",
+      [commandId, device.id, now()]
+    );
+    try {
+      await firebaseMessaging.send({
+        token: device.fcm_token,
+        data: { commandId, deviceId: device.id, action: 'UNLOCK_DEVICE' },
+        android: { priority: 'high' }
+      });
+      await audit('DEVICE_UNLOCK_COMMAND_SENT', 'device', device.id, commandId);
+      res.json({ queued: true, commandId, message: 'Orden de liberación enviada; el estado será ACTIVE solo después del ACK autenticado del dispositivo.' });
+    } catch (sendError) {
+      await pool.query(
+        "UPDATE device_commands SET status='FAILED', completed_at=$1, result=$2 WHERE id=$3",
+        [now(), String(sendError.message).slice(0, 500), commandId]
+      );
+      await audit('DEVICE_UNLOCK_COMMAND_SEND_FAILED', 'device', device.id, String(sendError.message).slice(0, 300));
+      res.status(502).json({ error: 'No se pudo enviar la orden de liberación por FCM.' });
+    }
+  } catch (e) { next(e); }
+});
+
+app.post('/api/admin/devices/:id/ping', admin, async (req, res, next) => {
+  try {
+    if (!firebaseMessaging) {
+      return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado en el servidor.' });
+    }
+    const found = await pool.query(
+      'SELECT id, status, fcm_token FROM devices WHERE id=$1',
+      [req.params.id]
+    );
+    const device = found.rows[0];
+    if (!device) return res.status(404).json({ error: 'Equipo no encontrado.' });
+    if (device.status !== 'ACTIVE') {
+      return res.status(409).json({ error: 'PING solo está permitido para equipos en estado ACTIVE.' });
+    }
+    if (!device.fcm_token) {
+      return res.status(409).json({ error: 'El equipo todavía no ha registrado su token FCM. Abre la aplicación y sincroniza.' });
+    }
+
+    const commandId = id();
+    await pool.query(
+      "INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at) VALUES($1,$2,'PING','SENT',$3,$3)",
+      [commandId, device.id, now()]
+    );
+    try {
+      await firebaseMessaging.send({
+        token: device.fcm_token,
+        data: { commandId, deviceId: device.id, action: 'PING' },
+        android: { priority: 'high' }
+      });
+      await audit('DEVICE_PING_SENT', 'device', device.id, commandId);
+      res.json({ queued: true, commandId, action: 'PING', message: 'PING enviado; no modifica el estado ni bloquea el equipo.' });
+    } catch (sendError) {
+      await pool.query(
+        "UPDATE device_commands SET status='FAILED', completed_at=$1, result=$2 WHERE id=$3",
+        [now(), String(sendError.message).slice(0, 500), commandId]
+      );
+      await audit('DEVICE_PING_SEND_FAILED', 'device', device.id, String(sendError.message).slice(0, 300));
+      res.status(502).json({ error: 'No se pudo enviar la prueba PING por FCM.' });
+    }
   } catch (e) { next(e); }
 });
 
@@ -367,25 +1169,178 @@ app.post('/api/admin/devices/:id/uninstall-policy', admin, async (req, res, next
 });
 
 app.get('/api/admin/clients', admin, async (req, res, next) => {
-  try { res.json((await pool.query('SELECT * FROM clients ORDER BY created_at DESC')).rows); }
-  catch (e) { next(e); }
+  try {
+    const result = await pool.query(`
+      SELECT c.*, target.name AS duplicate_of_name
+      FROM clients c
+      LEFT JOIN clients target ON target.id = c.duplicate_of
+      ORDER BY c.created_at DESC
+    `);
+    res.json(result.rows);
+  } catch (e) { next(e); }
 });
 
 app.post('/api/admin/clients', admin, async (req, res, next) => {
+  const requestKey = String(req.get('Idempotency-Key') || '').trim();
+  const name = String(req.body?.name || '').trim();
+  const phone = String(req.body?.phone || '').trim();
+  const email = String(req.body?.email || '').trim();
+
+  if (!name) return res.status(400).json({ error: 'Escribe el nombre del cliente.' });
+  if (!/^[a-zA-Z0-9-]{16,100}$/.test(requestKey)) {
+    return res.status(400).json({ error: 'Falta una clave válida para evitar registros duplicados. Actualiza el panel e inténtalo de nuevo.' });
+  }
+
+  const payloadHash = crypto.createHash('sha256')
+    .update(JSON.stringify({ name, phone, email }))
+    .digest('hex');
+  const db = await pool.connect();
+
   try {
-    const { name, phone = '', email = '' } = req.body;
-    if (!name) return res.status(400).json({ error: 'Name required' });
+    await db.query('BEGIN');
+    // Serialize concurrent retries that carry the same idempotency key.
+    await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [requestKey]);
+
+    const previous = await db.query(
+      'SELECT payload_hash, client_id FROM client_creation_requests WHERE request_key=$1',
+      [requestKey]
+    );
+
+    if (previous.rowCount) {
+      if (previous.rows[0].payload_hash !== payloadHash) {
+        await db.query('ROLLBACK');
+        return res.status(409).json({ error: 'Esta solicitud ya se usó con otros datos. Inicia un nuevo registro.' });
+      }
+      await db.query('COMMIT');
+      return res.json({ id: previous.rows[0].client_id, duplicate: true });
+    }
+
     const clientId = id();
-    await pool.query('INSERT INTO clients(id,name,phone,email,created_at) VALUES($1,$2,$3,$4,$5)', [clientId, name, phone, email, now()]);
-    await audit('CLIENT_CREATED', 'client', clientId, name);
-    res.json({ id: clientId });
-  } catch (e) { next(e); }
+    const createdAt = now();
+    await db.query(
+      'INSERT INTO clients(id,name,phone,email,created_at) VALUES($1,$2,$3,$4,$5)',
+      [clientId, name, phone, email, createdAt]
+    );
+    await db.query(
+      'INSERT INTO client_creation_requests(request_key,payload_hash,client_id,created_at) VALUES($1,$2,$3,$4)',
+      [requestKey, payloadHash, clientId, createdAt]
+    );
+    await db.query(
+      'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+      [id(), 'CLIENT_CREATED', 'client', clientId, name, createdAt]
+    );
+    await db.query('COMMIT');
+    res.json({ id: clientId, duplicate: false });
+  } catch (e) {
+    await db.query('ROLLBACK').catch(() => {});
+    next(e);
+  } finally {
+    db.release();
+  }
+});
+
+app.put('/api/admin/clients/:id', admin, async (req, res, next) => {
+  const clientId = String(req.params.id || '').trim();
+  const name = String(req.body?.name || '').trim();
+  const phone = String(req.body?.phone || '').trim();
+  const email = String(req.body?.email || '').trim();
+  if (!name) return res.status(400).json({ error: 'El nombre del cliente es obligatorio.' });
+
+  const db = await pool.connect();
+  try {
+    await db.query('BEGIN');
+    const existing = await db.query(
+      'SELECT id, duplicate_of FROM clients WHERE id=$1 FOR UPDATE',
+      [clientId]
+    );
+    if (!existing.rowCount) {
+      await db.query('ROLLBACK');
+      return res.status(404).json({ error: 'Cliente no encontrado.' });
+    }
+    if (existing.rows[0].duplicate_of) {
+      await db.query('ROLLBACK');
+      return res.status(409).json({ error: 'Este registro está marcado como duplicado. Edita el cliente principal.' });
+    }
+    await db.query(
+      'UPDATE clients SET name=$1, phone=$2, email=$3 WHERE id=$4',
+      [name, phone, email, clientId]
+    );
+    await db.query(
+      'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+      [id(), 'CLIENT_UPDATED', 'client', clientId, name, now()]
+    );
+    await db.query('COMMIT');
+    res.json({ updated: true, id: clientId });
+  } catch (e) {
+    await db.query('ROLLBACK').catch(() => {});
+    next(e);
+  } finally {
+    db.release();
+  }
+});
+
+app.post('/api/admin/clients/:id/mark-duplicate', admin, async (req, res, next) => {
+  const duplicateId = String(req.params.id || '').trim();
+  const primaryId = String(req.body?.primaryClientId || '').trim();
+  if (!primaryId || duplicateId === primaryId) {
+    return res.status(400).json({ error: 'Selecciona otro cliente como registro principal.' });
+  }
+
+  const db = await pool.connect();
+  try {
+    await db.query('BEGIN');
+    const rows = await db.query(
+      'SELECT id, duplicate_of FROM clients WHERE id = ANY($1::text[]) FOR UPDATE',
+      [[duplicateId, primaryId]]
+    );
+    const duplicate = rows.rows.find(row => row.id === duplicateId);
+    const primary = rows.rows.find(row => row.id === primaryId);
+    if (!duplicate || !primary) {
+      await db.query('ROLLBACK');
+      return res.status(404).json({ error: 'No se encontró uno de los clientes seleccionados.' });
+    }
+    if (duplicate.duplicate_of) {
+      await db.query('ROLLBACK');
+      return res.status(409).json({ error: 'Este cliente ya está marcado como duplicado.' });
+    }
+    if (primary.duplicate_of) {
+      await db.query('ROLLBACK');
+      return res.status(409).json({ error: 'El cliente principal seleccionado también está marcado como duplicado.' });
+    }
+
+    const [contracts, requests] = await Promise.all([
+      db.query('SELECT id FROM contracts WHERE client_id=$1 LIMIT 1', [duplicateId]),
+      db.query('SELECT request_key FROM client_creation_requests WHERE client_id=$1 LIMIT 1', [duplicateId])
+    ]);
+    if (contracts.rowCount || requests.rowCount) {
+      await db.query('ROLLBACK');
+      return res.status(409).json({
+        error: 'No se puede marcar: el cliente tiene contratos o solicitudes de registro asociados.'
+      });
+    }
+
+    await db.query(
+      'UPDATE clients SET duplicate_of=$1 WHERE id=$2',
+      [primaryId, duplicateId]
+    );
+    await db.query(
+      'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+      [id(), 'CLIENT_MARKED_DUPLICATE', 'client', duplicateId, 'Duplicado de cliente ' + primaryId, now()]
+    );
+    await db.query('COMMIT');
+    res.json({ marked: true, duplicateId, primaryClientId: primaryId });
+  } catch (e) {
+    await db.query('ROLLBACK').catch(() => {});
+    next(e);
+  } finally {
+    db.release();
+  }
 });
 
 app.get('/api/admin/contracts', admin, async (req, res, next) => {
   try {
     res.json((await pool.query(`
-      SELECT ct.*, c.name AS client_name, d.device_name
+      SELECT ct.*, c.name AS client_name, d.device_name, d.enrollment_code
       FROM contracts ct JOIN clients c ON c.id=ct.client_id
       LEFT JOIN devices d ON d.id=ct.device_id ORDER BY ct.created_at DESC
     `)).rows);
@@ -396,6 +1351,30 @@ app.post('/api/admin/contracts', admin, async (req, res, next) => {
   try {
     const { clientId, deviceId = null, totalAmount = 0, monthlyAmount = 0, dueDay = 1 } = req.body;
     if (!clientId) return res.status(400).json({ error: 'clientId required' });
+    if (!Number.isFinite(Number(totalAmount)) || Number(totalAmount) < 0 ||
+        !Number.isFinite(Number(monthlyAmount)) || Number(monthlyAmount) < 0 ||
+        !Number.isInteger(Number(dueDay)) || Number(dueDay) < 1 || Number(dueDay) > 31) {
+      return res.status(400).json({ error: 'Montos o día de pago inválidos.' });
+    }
+    const clientExists = await pool.query('SELECT id, duplicate_of FROM clients WHERE id=$1', [clientId]);
+    if (!clientExists.rowCount) return res.status(404).json({ error: 'Cliente no encontrado.' });
+    if (clientExists.rows[0].duplicate_of) {
+      return res.status(409).json({ error: 'No se pueden crear contratos para un registro marcado como duplicado.' });
+    }
+    if (deviceId) {
+      const deviceExists = await pool.query(
+        'SELECT id FROM devices WHERE id=$1 AND device_token IS NOT NULL',
+        [deviceId]
+      );
+      if (!deviceExists.rowCount) return res.status(404).json({ error: 'Equipo no encontrado o todavía no está enrolado.' });
+      const activeContract = await pool.query(
+        "SELECT id FROM contracts WHERE device_id=$1 AND status='ACTIVE' LIMIT 1",
+        [deviceId]
+      );
+      if (activeContract.rowCount) {
+        return res.status(409).json({ error: 'El equipo ya tiene un contrato ACTIVE asociado.' });
+      }
+    }
     const contractId = id();
     await pool.query(
       'INSERT INTO contracts(id,client_id,device_id,total_amount,monthly_amount,due_day,status,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
