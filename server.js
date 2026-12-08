@@ -754,7 +754,10 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
       LEFT JOIN clients c ON c.id=ct.client_id
       ORDER BY enrollment.enrolled_at DESC NULLS LAST, d.updated_at DESC
     `);
-    res.json(r.rows);
+    res.json(r.rows.map(({ config_password_salt, config_password_hash, ...device }) => ({
+      ...device,
+      config_password_configured: Boolean(config_password_hash && config_password_salt)
+    })));
   } catch (e) { next(e); }
 });
 
