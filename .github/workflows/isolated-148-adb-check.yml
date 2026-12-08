@@ -1,0 +1,51 @@
+name: CREDIXCEL 1.4.8 ADB isolated integration check
+
+on:
+  push:
+    branches:
+      - feature/1.4.8-adb-isolated-integration
+    paths:
+      - 'server.js'
+      - 'public/index.html'
+      - 'package.json'
+      - '.github/workflows/isolated-148-adb-check.yml'
+  pull_request:
+    branches:
+      - feature/1.4.8-adb-isolated-integration
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Install dependencies
+        run: npm install
+      - name: Check backend JavaScript syntax
+        run: node --check server.js
+      - name: Check dashboard inline JavaScript syntax
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          html = Path('public/index.html').read_text()
+          scripts = re.findall(r'<script>([\\s\\S]*?)</script>', html)
+          if not scripts:
+              raise SystemExit('No inline dashboard script found')
+          Path('/tmp/credixcel-dashboard-check.js').write_text('\\n'.join(scripts))
+          PY
+          node --check /tmp/credixcel-dashboard-check.js
+      - name: Verify ADB and 1.4.8 endpoints coexist
+        run: |
+          grep -q "api/admin/adb-enrollment/start" server.js
+          grep -q "api/admin/devices/:id/config-password" server.js
+          grep -q "api/admin/devices/:id/visibility" server.js
+          grep -q "api/enrollment/sessions/:id/status" server.js
+          grep -q "firebase-admin" package.json
