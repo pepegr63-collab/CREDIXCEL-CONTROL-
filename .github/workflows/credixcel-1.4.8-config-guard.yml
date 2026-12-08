@@ -23,6 +23,7 @@ on:
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
+      - '.github/workflows/credixcel-1.4.8-config-guard.yml'
       - 'scripts/fixed12-managed-screen.py.gz.b64'
       - 'scripts/fixed12-locktask-fix.py'
       - 'scripts/fixed12-background-lock.py'
