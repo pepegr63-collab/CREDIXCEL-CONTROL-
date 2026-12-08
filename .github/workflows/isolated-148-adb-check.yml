@@ -35,10 +35,10 @@ jobs:
           from pathlib import Path
           import re
           html = Path('public/index.html').read_text()
-          scripts = re.findall(r'<script>([\\s\\S]*?)</script>', html)
+          scripts = re.findall(r'<script[^>]*>([\\s\\S]*?)</script>', html)
           if not scripts:
               raise SystemExit('No inline dashboard script found')
-          Path('/tmp/credixcel-dashboard-check.js').write_text('\\n'.join(scripts))
+          Path('/tmp/credixcel-dashboard-check.js').write_text('\n'.join(scripts))
           PY
           node --check /tmp/credixcel-dashboard-check.js
       - name: Verify ADB and 1.4.8 endpoints coexist
