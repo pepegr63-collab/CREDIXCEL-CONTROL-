@@ -452,3 +452,5 @@ jobs:
           name: CREDIXCEL-Control-1.4.8
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+# Rebuild after correcting the ComponentName import in fixed27.
