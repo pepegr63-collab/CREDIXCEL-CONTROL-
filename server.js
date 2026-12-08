@@ -47,6 +47,7 @@ try {
 const now = () => new Date().toISOString();
 const id = () => crypto.randomUUID();
 const hashRecoveryCode = value => crypto.createHash('sha256').update(String(value)).digest('hex');
+const hashConfigPassword = (password, salt) => crypto.scryptSync(String(password), salt, 64).toString('hex');
 function normalizeImei(value) {
   return String(value || '').replace(/[\s-]/g, '');
 }
@@ -163,6 +164,9 @@ async function initDb() {
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_complete BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_owner_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_completed_at TEXT;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS launcher_hidden BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS config_password_salt TEXT;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS config_password_hash TEXT;
 
     CREATE TABLE IF NOT EXISTS device_commands (
       id TEXT PRIMARY KEY,
@@ -222,6 +226,89 @@ app.post('/api/admin/login', (req, res) => {
     return res.status(401).json({ error: 'Invalid credentials' });
   }
   res.json({ token: jwt.sign({ role: 'admin' }, process.env.ADMIN_SECRET, { expiresIn: '8h' }) });
+});
+
+app.post('/api/admin/devices/:id/config-password', admin, async (req, res, next) => {
+  try {
+    const password = String(req.body?.password || '');
+    if (password.length < 8 || password.length > 128) {
+      return res.status(400).json({ error: 'La contraseña debe tener entre 8 y 128 caracteres.' });
+    }
+    const salt = crypto.randomBytes(16).toString('hex');
+    const passwordHash = hashConfigPassword(password, salt);
+    const result = await pool.query(
+      'UPDATE devices SET config_password_salt=$1, config_password_hash=$2, updated_at=$3 WHERE id=$4',
+      [salt, passwordHash, now(), req.params.id]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: 'Equipo no encontrado.' });
+    await audit('DEVICE_CONFIG_PASSWORD_CHANGED', 'device', req.params.id, 'Contraseña administrativa individual actualizada');
+    res.json({ saved: true, configured: true });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/device/config/verify', async (req, res, next) => {
+  try {
+    const { deviceId, deviceToken, password } = req.body || {};
+    if (!deviceId || !deviceToken || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Credenciales incompletas.' });
+    }
+    const result = await pool.query(
+      'SELECT config_password_salt, config_password_hash FROM devices WHERE id=$1 AND device_token=$2',
+      [deviceId, deviceToken]
+    );
+    const row = result.rows[0];
+    if (!row) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+    if (!row.config_password_hash || !row.config_password_salt) {
+      return res.status(409).json({ error: 'El administrador todavía no configuró la contraseña de este equipo.' });
+    }
+    const actual = Buffer.from(hashConfigPassword(password, row.config_password_salt), 'hex');
+    const expected = Buffer.from(row.config_password_hash, 'hex');
+    const valid = actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+    if (!valid) {
+      await audit('DEVICE_CONFIG_PASSWORD_REJECTED', 'device', deviceId, 'Intento de acceso administrativo rechazado');
+      return res.status(403).json({ error: 'Contraseña incorrecta.' });
+    }
+    await audit('DEVICE_CONFIG_PASSWORD_ACCEPTED', 'device', deviceId, 'Acceso administrativo autorizado');
+    res.json({ valid: true });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/admin/devices/:id/visibility', admin, async (req, res, next) => {
+  try {
+    const visible = req.body?.visible;
+    if (typeof visible !== 'boolean') return res.status(400).json({ error: 'visible debe ser true o false.' });
+    if (!firebaseMessaging) return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado.' });
+    const found = await pool.query('SELECT id, fcm_token, enrollment_complete FROM devices WHERE id=$1', [req.params.id]);
+    const device = found.rows[0];
+    if (!device) return res.status(404).json({ error: 'Equipo no encontrado.' });
+    if (!device.enrollment_complete || !device.fcm_token) {
+      return res.status(409).json({ error: 'Se requiere enrolamiento confirmado y token FCM registrado.' });
+    }
+    const action = visible ? 'SHOW_APP' : 'HIDE_APP';
+    const pending = await pool.query(
+      "SELECT id FROM device_commands WHERE device_id=$1 AND action IN ('HIDE_APP','SHOW_APP') AND status IN ('SENT','PROCESSING') LIMIT 1",
+      [device.id]
+    );
+    if (pending.rowCount) return res.status(409).json({ error: 'Ya existe una orden de visibilidad pendiente.' });
+    const commandId = id();
+    await pool.query(
+      'INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at) VALUES($1,$2,$3,$4,$5,$5)',
+      [commandId, device.id, action, 'SENT', now()]
+    );
+    try {
+      await firebaseMessaging.send({
+        token: device.fcm_token,
+        data: { commandId, deviceId: device.id, action },
+        android: { priority: 'high' }
+      });
+      await audit(visible ? 'DEVICE_APP_SHOW_SENT' : 'DEVICE_APP_HIDE_SENT', 'device', device.id, commandId);
+      res.json({ queued: true, commandId, action, message: visible ? 'Orden para mostrar el icono enviada.' : 'Orden para ocultar el icono enviada.' });
+    } catch (sendError) {
+      await pool.query("UPDATE device_commands SET status='FAILED', completed_at=$1, result=$2 WHERE id=$3",
+        [now(), String(sendError.message).slice(0, 500), commandId]);
+      throw sendError;
+    }
+  } catch (e) { next(e); }
 });
 
 app.post('/api/admin/devices/:id/recovery-code', admin, async (req, res, next) => {
@@ -479,6 +566,13 @@ app.post('/api/device/commands/ack', async (req, res, next) => {
       'UPDATE device_commands SET status=$1, completed_at=$2, result=$3 WHERE id=$4',
       [finalStatus, now(), safeResult, commandId]
     );
+
+    if (ok && command.rows[0].action === 'HIDE_APP') {
+      await pool.query('UPDATE devices SET launcher_hidden=TRUE, updated_at=$1 WHERE id=$2', [now(), deviceId]);
+    }
+    if (ok && command.rows[0].action === 'SHOW_APP') {
+      await pool.query('UPDATE devices SET launcher_hidden=FALSE, updated_at=$1 WHERE id=$2', [now(), deviceId]);
+    }
 
     if (ok && command.rows[0].action === 'UNLOCK_DEVICE') {
       // Revalidate the contract at execution time, not only when the admin queued the command.
