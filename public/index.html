@@ -329,7 +329,8 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       d.id, d.enrolled_at, d.device_name, d.status, d.fcm_registered, d.client_name, d.client_phone, d.client_id,
       d.enrollment_code, d.imei_1, d.imei_2, d.contract_status, d.unlock_ready,
       d.enrollment_complete, d.device_owner_confirmed,
-      d.pending_command_id, d.pending_command_action, d.pending_command_status
+      d.pending_command_id, d.pending_command_action, d.pending_command_status,
+      d.launcher_hidden, d.config_password_configured
     ])]);
     if (renderKey === lastDevicesRenderKey) {
       if (refreshContractOptions) await loadContractOptions();
@@ -424,6 +425,82 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
         } finally {
           pingButton.disabled = false;
         }
+      };
+
+      const visibilityTitle = document.createElement('h4');
+      visibilityTitle.textContent = 'Visibilidad de la aplicación';
+
+      const visibilityNote = document.createElement('p');
+      visibilityNote.textContent = d.launcher_hidden
+        ? 'El icono de CREDIXCEL está oculto; la aplicación y sus servicios siguen activos.'
+        : 'El icono de CREDIXCEL está visible en el equipo.';
+
+      const hideAppButton = document.createElement('button');
+      hideAppButton.textContent = 'Ocultar APK en equipo enrolado';
+      hideAppButton.disabled = !d.enrollment_complete || !d.fcm_registered || Boolean(pendingAction);
+      hideAppButton.onclick = async () => {
+        if (!confirm('Ocultar únicamente el icono de CREDIXCEL en este equipo? La aplicación seguirá activa para recibir bloqueos y liberaciones.')) return;
+        hideAppButton.disabled = true;
+        try {
+          const result = await api('/api/admin/devices/' + encodeURIComponent(d.id) + '/visibility', {
+            method: 'POST', body: JSON.stringify({ visible: false })
+          });
+          alert(result.message + '\\nID de orden: ' + result.commandId);
+        } catch (e) { alert(e.message); }
+        finally { await loadDevices({ silent: true, refreshContractOptions: false }); }
+      };
+
+      const showAppButton = document.createElement('button');
+      showAppButton.textContent = 'Mostrar APK en equipo enrolado';
+      showAppButton.disabled = !d.enrollment_complete || !d.fcm_registered || !d.launcher_hidden || Boolean(pendingAction);
+      showAppButton.onclick = async () => {
+        if (!confirm('Restaurar el icono de CREDIXCEL en este equipo?')) return;
+        showAppButton.disabled = true;
+        try {
+          const result = await api('/api/admin/devices/' + encodeURIComponent(d.id) + '/visibility', {
+            method: 'POST', body: JSON.stringify({ visible: true })
+          });
+          alert(result.message + '\\nID de orden: ' + result.commandId);
+        } catch (e) { alert(e.message); }
+        finally { await loadDevices({ silent: true, refreshContractOptions: false }); }
+      };
+
+      const passwordTitle = document.createElement('h4');
+      passwordTitle.textContent = 'Protección de configuración';
+
+      const passwordStatus = document.createElement('p');
+      passwordStatus.textContent = d.config_password_configured
+        ? 'Contraseña administrativa individual configurada.'
+        : 'Todavía no hay contraseña configurada para este equipo.';
+
+      const configPassword = document.createElement('input');
+      configPassword.type = 'password';
+      configPassword.autocomplete = 'new-password';
+      configPassword.minLength = 8;
+      configPassword.maxLength = 128;
+      configPassword.placeholder = 'Nueva contraseña (mínimo 8 caracteres)';
+
+      const saveConfigPassword = document.createElement('button');
+      saveConfigPassword.textContent = d.config_password_configured
+        ? 'Cambiar contraseña de configuración'
+        : 'Establecer contraseña de configuración';
+      saveConfigPassword.disabled = !d.enrollment_complete;
+      saveConfigPassword.onclick = async () => {
+        if (configPassword.value.length < 8) {
+          alert('La contraseña debe tener al menos 8 caracteres.');
+          return;
+        }
+        if (!confirm('Guardar o cambiar la contraseña administrativa de este equipo?')) return;
+        saveConfigPassword.disabled = true;
+        try {
+          await api('/api/admin/devices/' + encodeURIComponent(d.id) + '/config-password', {
+            method: 'POST', body: JSON.stringify({ password: configPassword.value })
+          });
+          configPassword.value = '';
+          alert('Contraseña guardada. La aplicación la validará con el servidor antes de permitir cambios de configuración.');
+          await loadDevices({ silent: true, refreshContractOptions: false });
+        } catch (e) { alert(e.message); }
+        finally { saveConfigPassword.disabled = false; }
       };
 
       const imeiTitle = document.createElement('h4');
@@ -542,6 +619,14 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
         info,
         recoveryButton,
         pingButton,
+        visibilityTitle,
+        visibilityNote,
+        hideAppButton,
+        showAppButton,
+        passwordTitle,
+        passwordStatus,
+        configPassword,
+        saveConfigPassword,
         actionsTitle,
         lockButton,
         lockStatusNote,
