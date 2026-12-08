@@ -381,7 +381,7 @@ jobs:
           text = text.replace("versionCode = 42", "versionCode = 47", 1)
           text = text.replace('versionName = "1.4.1"', 'versionName = "1.4.8"', 1)
           gradle.write_text(text)
-          print("PASS: versionName=1.4.7, versionCode=46")
+          print("PASS: versionName=1.4.8, versionCode=47")
           PY
 
       - name: Confirm server-side Android enrollment completion
@@ -442,7 +442,7 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='46' versionName='1\\.4\\.7'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='47' versionName='1\\.4\\.8'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK artifact
