@@ -1,4 +1,4 @@
-name: CREDIXCEL isolated kiosk 1.4.2 global lock message build
+name: CREDIXCEL 1.4.7 enrollment completion test build
 
 on:
   workflow_dispatch:
@@ -19,6 +19,7 @@ on:
       - fix/1.4.0-verified-boot-home
       - fix/1.4.1-locktask-home-decoupling
       - feature/global-lock-screen-message-android
+      - fix/1.4.7-enrollment-completion
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -36,6 +37,7 @@ on:
       - 'scripts/fixed19-verified-home-boot.py'
       - 'scripts/fixed20-locktask-home-decoupling.py'
       - 'scripts/fixed21-global-lock-message.py'
+      - 'scripts/fixed22-enrollment-completion.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
@@ -375,11 +377,17 @@ jobs:
           text = gradle.read_text()
           if "versionCode = 42" not in text or 'versionName = "1.4.1"' not in text:
               raise SystemExit("No se encontró la versión base 1.4.1 / code 42")
-          text = text.replace("versionCode = 42", "versionCode = 45", 1)
-          text = text.replace('versionName = "1.4.1"', 'versionName = "1.4.4"', 1)
+          text = text.replace("versionCode = 42", "versionCode = 46", 1)
+          text = text.replace('versionName = "1.4.1"', 'versionName = "1.4.7"', 1)
           gradle.write_text(text)
-          print("PASS: versionName=1.4.4, versionCode=45")
+          print("PASS: versionName=1.4.7, versionCode=46")
           PY
+
+      - name: Confirm server-side Android enrollment completion
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed22-enrollment-completion.py "$PROJECT_DIR"
 
       - name: Export generated Android source for lock-task review
         if: success()
@@ -427,12 +435,12 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='45' versionName='1\\.4\\.4'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='46' versionName='1\\.4\\.7'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.4
+          name: CREDIXCEL-Control-1.4.7
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
