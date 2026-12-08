@@ -35,7 +35,7 @@ jobs:
           from pathlib import Path
           import re
           html = Path('public/index.html').read_text()
-          scripts = re.findall(r'<script[^>]*>([\\s\\S]*?)</script>', html)
+          scripts = re.findall(r'<script[^>]*>(.*?)</script>', html, re.S)
           if not scripts:
               raise SystemExit('No inline dashboard script found')
           Path('/tmp/credixcel-dashboard-check.js').write_text('\n'.join(scripts))
