@@ -38,7 +38,9 @@ prefs_file.write_text(prefs)
 service_file=base/"messaging/CredixcelMessagingService.kt"; service=service_file.read_text()
 if "setComponentEnabledSetting" not in service:
     if "import android.content.ComponentName" not in service:
-        service=service.replace("import android.content.Intent\\n","import android.content.Intent\\nimport android.content.ComponentName\\n",1)
+        package_line = "package com.credixcel.control.messaging"
+        if package_line not in service: raise SystemExit("No se encontró el paquete de CredixcelMessagingService")
+        service = service.replace(package_line, package_line + "\n\nimport android.content.ComponentName", 1)
     marker='''                    "PING" -> serviceApi.acknowledgeCommand(
                         CommandAckRequest(deviceId, deviceToken, commandId, true, "PING_RECEIVED")
                     )
