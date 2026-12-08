@@ -10,8 +10,11 @@
     header{background:#102b55;color:white;padding:20px}
     main{max-width:950px;margin:25px auto;padding:16px}
     section{background:white;padding:20px;margin-bottom:18px;border-radius:12px;box-shadow:0 2px 8px #0001}
-    input,button{padding:11px;margin:5px 0;max-width:100%;box-sizing:border-box}
-    input{border:1px solid #cbd5e1;border-radius:6px}
+    input,button,textarea{padding:11px;margin:5px 0;max-width:100%;box-sizing:border-box}
+    input,textarea{border:1px solid #cbd5e1;border-radius:6px;width:100%;font:inherit}
+    textarea{min-height:76px;resize:vertical}
+    .preview{background:#102b55;color:white;padding:18px;border-radius:10px;text-align:center;white-space:pre-wrap}
+    .muted{color:#64748b;font-size:.9rem}
     button{background:#087f5b;color:white;border:0;border-radius:6px;cursor:pointer}
     .hidden{display:none}
     .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
@@ -43,6 +46,30 @@
       <button onclick="logout()">Cerrar sesión</button>
     </section>
 
+    <section id="globalLockMessageSection">
+      <h2>Personalización del mensaje de bloqueo</h2>
+      <p>Este mensaje será común para todos los dispositivos CREDIXCEL. Los cambios no alteran las reglas de bloqueo ni de liberación.</p>
+      <label for="lockMessageScreenTitle">Encabezado de pantalla</label>
+      <input id="lockMessageScreenTitle" maxlength="80">
+      <label for="lockMessageTitle">Título del mensaje</label>
+      <input id="lockMessageTitle" maxlength="120">
+      <label for="lockMessageBody">Mensaje principal</label>
+      <textarea id="lockMessageBody" maxlength="1000"></textarea>
+      <label for="lockMessageInstructions">Instrucciones de liberación</label>
+      <textarea id="lockMessageInstructions" maxlength="1000"></textarea>
+      <h3>Vista previa</h3>
+      <div id="lockMessagePreview" class="preview" aria-live="polite"></div>
+      <p id="lockMessageStatus" class="muted" aria-live="polite"></p>
+      <button id="saveLockMessageButton" onclick="saveLockMessage()">Guardar mensaje para todos los dispositivos</button>
+      <button type="button" onclick="resetLockMessage()">Restaurar mensaje predeterminado</button>
+    </section>
+
+    <section>
+      <h2>Registrar equipo</h2>
+      <button onclick="createDevice()">Generar código de enrolamiento</button>
+      <pre id="newDevice"></pre>
+    </section>
+
     <section>
       <h2>Enrolamiento por depuración inalámbrica</h2>
       <p>La APK CREDIXCEL ADB puede iniciar sesión con tu cuenta administrativa y crear internamente una sesión temporal. Los equipos nuevos solo aparecerán aquí después de verificar Device Owner.</p>
@@ -55,19 +82,73 @@
 
     <section>
       <h2>Equipos</h2>
+      <label for="deviceSearch">Buscar equipo por cliente, teléfono o ID</label>
+      <input id="deviceSearch" type="search" placeholder="Nombre del cliente, número telefónico o ID del equipo" autocomplete="off">
+      <p id="deviceSearchCount" class="muted" aria-live="polite"></p>
       <button onclick="loadDevices()">Actualizar equipos</button>
       <div id="devices"></div>
+      <div id="devicePagination" aria-label="Paginación de equipos" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px"></div>
     </section>
 
     <section>
       <h2>Clientes</h2>
+      <input id="clientName" placeholder="Nombre del cliente">
+      <input id="clientPhone" placeholder="Teléfono (opcional)">
+      <input id="clientEmail" type="email" placeholder="Correo (opcional)">
+      <button id="createClientButton" onclick="createClient()">Registrar cliente</button>
+      <button id="cancelClientEditButton" class="hidden" onclick="cancelClientEdit()">Cancelar edición</button>
       <button onclick="loadClients()">Consultar clientes</button>
-      <pre id="clients"></pre>
+      <p id="clientFormMessage" aria-live="polite"></p>
+      <div id="clients" aria-live="polite"></div>
+      <h3>Marcar registro duplicado</h3>
+      <p>El registro duplicado se conserva para mantener su historial de auditoría y deja de aparecer al crear contratos.</p>
+      <label for="duplicateClientSelect">Cliente duplicado</label><br>
+      <select id="duplicateClientSelect"></select><br>
+      <label for="duplicateTargetSelect">Cliente principal que se conservará</label><br>
+      <select id="duplicateTargetSelect"></select><br>
+      <button id="markDuplicateButton" onclick="markClientDuplicate()" disabled>Marcar como duplicado</button>
+      <p id="duplicateClientMessage" aria-live="polite"></p>
+    </section>
+
+    <section>
+      <h2>Contratos registrados</h2>
+      <button onclick="loadContracts()">Consultar contratos</button>
+      <pre id="contracts" aria-live="polite"></pre>
+    </section>
+
+    <section>
+      <h2>Asignar contrato activo a un equipo</h2>
+      <p>El equipo debe tener un contrato ACTIVE asociado para permitir una liberación remota.</p>
+      <label for="contractClient">Cliente</label><br>
+      <select id="contractClient"></select><br>
+      <label for="contractDevice">Equipo enrolado</label><br>
+      <select id="contractDevice"></select><br>
+      <input id="contractTotal" type="number" min="0" step="0.01" placeholder="Monto total">
+      <input id="contractMonthly" type="number" min="0" step="0.01" placeholder="Pago mensual">
+      <input id="contractDueDay" type="number" min="1" max="31" value="1" placeholder="Día de pago">
+      <button onclick="createContract()">Crear y asignar contrato ACTIVE</button>
+      <pre id="contractMessage"></pre>
+    </section>
+
+    <section>
+      <h2>Auditoría</h2>
+      <p>Consulta los últimos 200 eventos registrados por el servidor.</p>
+      <button onclick="loadAudit()">Consultar auditoría</button>
+      <pre id="audit" aria-live="polite"></pre>
     </section>
   </div>
 </main>
 <script>
 let token = '';
+let clientCreateRequestKey = null;
+let clientCreateInFlight = false;
+let editingClientId = null;
+let activeClientRows = [];
+let devicesRefreshInFlight = false;
+let devicesRefreshTimer = null;
+let lastDevicesRenderKey = '';
+let devicesPageIndex = 0;
+const DEVICES_PAGE_SIZE = 3;
 async function api(url, options={}) {
   const response = await fetch(url, {
     ...options,
@@ -98,7 +179,12 @@ async function login() {
     document.getElementById('panel').classList.remove('hidden');
     msg.textContent = '';
     await loadDashboard();
+    await loadLockMessage();
     await loadDevices();
+    startDevicesAutoRefresh();
+    await loadClients();
+    await loadContractOptions();
+    await loadContracts();
   } catch(e) { msg.textContent = e.message; msg.className = 'error'; }
 }
 async function loadDashboard() {
@@ -111,6 +197,106 @@ async function loadDashboard() {
       .map(([name,value])=>`<div class="metric"><b>${name}</b><h2>${value}</h2></div>`).join('');
   } catch(e) { alert(e.message); }
 }
+function getLockMessageFormValue() {
+  return {
+    screenTitle: document.getElementById('lockMessageScreenTitle').value.trim(),
+    title: document.getElementById('lockMessageTitle').value.trim(),
+    body: document.getElementById('lockMessageBody').value.trim(),
+    instructions: document.getElementById('lockMessageInstructions').value.trim()
+  };
+}
+
+function renderLockMessagePreview() {
+  const value = getLockMessageFormValue();
+  document.getElementById('lockMessagePreview').textContent =
+    [value.screenTitle, value.title, value.body, value.instructions].filter(Boolean).join('\n\n');
+}
+
+async function loadLockMessage() {
+  const status = document.getElementById('lockMessageStatus');
+  status.textContent = 'Cargando configuración global...';
+  try {
+    const value = await api('/api/admin/lock-message');
+    document.getElementById('lockMessageScreenTitle').value = value.screenTitle || 'CREDIXCEL CONTROL';
+    document.getElementById('lockMessageTitle').value = value.title || '';
+    document.getElementById('lockMessageBody').value = value.body || '';
+    document.getElementById('lockMessageInstructions').value = value.instructions || '';
+    renderLockMessagePreview();
+    status.textContent = 'Configuración global cargada.';
+  } catch(e) {
+    status.textContent = 'No se pudo cargar el mensaje: ' + e.message;
+  }
+}
+
+async function saveLockMessage() {
+  const button = document.getElementById('saveLockMessageButton');
+  const status = document.getElementById('lockMessageStatus');
+  const value = getLockMessageFormValue();
+  if (!value.screenTitle || !value.title || !value.body || !value.instructions) {
+    status.textContent = 'Completa los cuatro campos antes de guardar.';
+    return;
+  }
+  if (!confirm('Guardar este mensaje global para todos los dispositivos CREDIXCEL?')) return;
+  button.disabled = true;
+  status.textContent = 'Guardando configuración...';
+  try {
+    const result = await api('/api/admin/lock-message', {
+      method: 'PUT',
+      body: JSON.stringify(value)
+    });
+    if (!result.saved) {
+      status.textContent = 'El servidor no confirmó el guardado.';
+    } else if (!result.notifications?.configured) {
+      status.textContent = 'Mensaje guardado. FCM no está configurado; los equipos actualizarán el mensaje al sincronizar.';
+    } else {
+      const n = result.notifications;
+      status.textContent = 'Mensaje guardado. FCM: ' + n.sent + ' notificación(es) enviada(s) de ' +
+        n.targeted + ' equipo(s) con token; fallidas: ' + n.failed + '.';
+    }
+  } catch(e) {
+    status.textContent = 'No se pudo guardar: ' + e.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function resetLockMessage() {
+  if (!confirm('Restaurar el mensaje predeterminado para todos los dispositivos?')) return;
+  const status = document.getElementById('lockMessageStatus');
+  status.textContent = 'Restaurando mensaje predeterminado...';
+  try {
+    const result = await api('/api/admin/lock-message/reset', {
+      method: 'POST',
+      body: '{}'
+    });
+    document.getElementById('lockMessageScreenTitle').value = result.message.screenTitle;
+    document.getElementById('lockMessageTitle').value = result.message.title;
+    document.getElementById('lockMessageBody').value = result.message.body;
+    document.getElementById('lockMessageInstructions').value = result.message.instructions;
+    renderLockMessagePreview();
+    if (!result.notifications?.configured) {
+      status.textContent = 'Mensaje predeterminado restaurado. FCM no está configurado; los equipos actualizarán al sincronizar.';
+    } else {
+      const n = result.notifications;
+      status.textContent = 'Mensaje predeterminado restaurado. FCM: ' + n.sent + ' notificación(es) enviada(s) de ' +
+        n.targeted + ' equipo(s) con token; fallidas: ' + n.failed + '.';
+    }
+  } catch(e) {
+    status.textContent = 'No se pudo restaurar: ' + e.message;
+  }
+}
+
+document.addEventListener('input', event => {
+  if (['lockMessageScreenTitle','lockMessageTitle','lockMessageBody','lockMessageInstructions'].includes(event.target.id)) {
+    renderLockMessagePreview();
+  }
+  if (event.target.id === 'deviceSearch') {
+    devicesPageIndex = 0;
+    lastDevicesRenderKey = '';
+    void loadDevices({ silent: true, refreshContractOptions: false });
+  }
+});
+
 async function createDevice() {
   try {
     const d = await api('/api/admin/devices',{method:'POST',body:'{}'});
@@ -119,43 +305,708 @@ async function createDevice() {
     await loadDevices();
   } catch(e) { alert(e.message); }
 }
-async function loadDevices() {
+function startDevicesAutoRefresh() {
+  if (devicesRefreshTimer) clearInterval(devicesRefreshTimer);
+  devicesRefreshTimer = setInterval(() => {
+    if (token) void loadDevices({ silent: true, refreshContractOptions: false });
+  }, 3000);
+}
+
+async function loadDevices({ silent = false, refreshContractOptions = true } = {}) {
+  if (devicesRefreshInFlight) return;
+  devicesRefreshInFlight = true;
   try {
     const list = await api('/api/admin/devices');
     const root = document.getElementById('devices');
+    const searchInput = document.getElementById('deviceSearch');
+    const searchTerm = String(searchInput?.value || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
+    const filteredList = searchTerm ? list.filter(d => {
+      const searchable = [d.device_name, d.client_name, d.client_phone, d.id]
+        .filter(Boolean).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
+      return searchable.includes(searchTerm);
+    }) : list;
+    const pageCount = Math.max(1, Math.ceil(filteredList.length / DEVICES_PAGE_SIZE));
+    devicesPageIndex = Math.min(devicesPageIndex, pageCount - 1);
+    const pageStart = devicesPageIndex * DEVICES_PAGE_SIZE;
+    const visibleList = filteredList.slice(pageStart, pageStart + DEVICES_PAGE_SIZE);
+    const count = document.getElementById('deviceSearchCount');
+    if (count) count.textContent = filteredList.length
+      ? 'Mostrando ' + (pageStart + 1) + '–' + Math.min(pageStart + DEVICES_PAGE_SIZE, filteredList.length) + ' de ' + filteredList.length +
+        (searchTerm ? ' equipo(s) encontrado(s).' : ' equipo(s); primero los últimos enrolados.')
+      : (searchTerm ? '0 equipos encontrados.' : 'No hay equipos registrados.');
+    const pagination = document.getElementById('devicePagination');
+    const renderKey = JSON.stringify([searchTerm, devicesPageIndex, list.map(d => [
+      d.id, d.enrolled_at, d.device_name, d.status, d.fcm_registered, d.client_name, d.client_phone, d.client_id,
+      d.enrollment_code, d.imei_1, d.imei_2, d.contract_status, d.unlock_ready,
+      d.enrollment_complete, d.device_owner_confirmed,
+      d.pending_command_id, d.pending_command_action, d.pending_command_status,
+      d.launcher_hidden, d.config_password_configured
+    ])]);
+    if (renderKey === lastDevicesRenderKey) {
+      if (refreshContractOptions) await loadContractOptions();
+      return;
+    }
+    lastDevicesRenderKey = renderKey;
+    if (pagination) pagination.replaceChildren();
     root.replaceChildren();
-    if (!list.length) { root.textContent = 'Todavía no hay equipos.'; return; }
-    list.forEach(d => {
+
+    if (!list.length) {
+      root.textContent = 'Todavía no hay equipos.';
+      return;
+    }
+    if (!filteredList.length) {
+      root.textContent = 'No se encontraron equipos con ese nombre, teléfono o ID.';
+      return;
+    }
+
+    if (pagination && pageCount > 1) {
+      const previous = document.createElement('button');
+      previous.type = 'button';
+      previous.textContent = '← Anteriores';
+      previous.disabled = devicesPageIndex === 0;
+      previous.onclick = () => { devicesPageIndex--; lastDevicesRenderKey = ''; void loadDevices({ silent: true, refreshContractOptions: false }); };
+      const next = document.createElement('button');
+      next.type = 'button';
+      next.textContent = 'Siguientes →';
+      next.disabled = devicesPageIndex >= pageCount - 1;
+      next.onclick = () => { devicesPageIndex++; lastDevicesRenderKey = ''; void loadDevices({ silent: true, refreshContractOptions: false }); };
+      const pageLabel = document.createElement('span');
+      pageLabel.className = 'muted';
+      pageLabel.textContent = 'Página ' + (devicesPageIndex + 1) + ' de ' + pageCount;
+      pagination.append(previous, pageLabel, next);
+    }
+
+    visibleList.forEach(d => {
       const card = document.createElement('section');
+
       const title = document.createElement('h3');
       title.textContent = d.device_name || 'Equipo sin enrolar';
+
       const info = document.createElement('p');
-      info.textContent = `Estado: ${d.status} · Enrolamiento: ${d.enrollment_complete ? '100 % confirmado' : (d.enrollment_status || 'Pendiente')} · Device Owner: ${d.device_owner_confirmed || d.owner_confirmed ? 'Confirmado' : 'No confirmado'} · Cliente: ${d.client_name || 'Sin asignar'} · Código: ${d.enrollment_code}`;
-      const select = document.createElement('select');
-      [['ACTIVE','Activo'],['PAYMENT_DUE','Pago pendiente'],['LOCKED','Bloqueado']].forEach(([v,l])=>{
-        const o = document.createElement('option'); o.value=v; o.textContent=l; o.selected=d.status===v; select.append(o);
-      });
-      const message = document.createElement('input');
-      message.placeholder = 'Mensaje para el equipo';
-      message.value = d.message || '';
-      const adb = document.createElement('button');
-      adb.textContent = 'Preparar ADB';
-      adb.onclick = () => startAdbEnrollment(d.id);
-      const save = document.createElement('button');
-      save.textContent = 'Guardar estado';
-      save.onclick = async () => {
+      const clientLabel = d.client_name
+        ? d.client_name + (d.client_phone ? ' · Tel: ' + d.client_phone : '') + ' (ID: ' + String(d.client_id || '').slice(0, 8) + ')'
+        : 'Sin asignar';
+      const pendingAction = ['SENT', 'PROCESSING'].includes(d.pending_command_status)
+        ? d.pending_command_action
+        : '';
+      const displayedStatus = pendingAction === 'LOCK_DEVICE'
+        ? 'BLOQUEO PENDIENTE'
+        : pendingAction === 'UNLOCK_DEVICE'
+          ? 'LIBERACIÓN PENDIENTE'
+          : d.status;
+      info.textContent = `Estado: ${displayedStatus} · Enrolamiento: ${d.enrollment_complete ? '100 % confirmado' : 'Pendiente'} · Device Owner: ${d.device_owner_confirmed ? 'Confirmado' : 'Pendiente'} · Firebase: ${d.fcm_registered ? 'Token registrado' : 'Pendiente'} · Cliente: ${clientLabel} · Código: ${d.enrollment_code}`;
+
+      const recoveryButton = document.createElement('button');
+      recoveryButton.textContent = 'Generar código de recuperación a producción';
+      recoveryButton.disabled = Boolean(d.enrollment_complete);
+      recoveryButton.onclick = async () => {
+        if (!confirm('Generar un código temporal para migrar este equipo al servidor principal. Debes ejecutarlo en el Xiaomi mediante Bugjaeger. El código vence en 15 minutos y solo puede utilizarse una vez. ¿Continuar?')) return;
+        recoveryButton.disabled = true;
         try {
-          await api('/api/admin/devices/'+encodeURIComponent(d.id)+'/state',{
-            method:'POST',body:JSON.stringify({status:select.value,message:message.value})
+          const result = await api('/api/admin/devices/' + encodeURIComponent(d.id) + '/recovery-code', {
+            method: 'POST',
+            body: '{}'
           });
-          alert('Estado actualizado.');
-          await loadDevices();
-        } catch(e) { alert(e.message); }
+          const command = 'am start -n com.credixcel.control/.MainActivity --es com.credixcel.control.EXTRA_PRODUCTION_RECOVERY_CODE ' + result.code;
+          alert('CÓDIGO TEMPORAL: ' + result.code +
+            '\nVence: ' + result.expiresAt +
+            '\n\nEn Bugjaeger, conectado al Xiaomi, ejecuta exactamente:\n' + command +
+            '\n\nNo compartas el código. Tras usarlo una vez quedará invalidado.');
+        } catch (e) {
+          alert(e.message);
+          recoveryButton.disabled = false;
+        }
       };
-      card.append(title,info,select,document.createElement('br'),message,document.createElement('br'),save,adb);
+
+      const pingButton = document.createElement('button');
+      pingButton.textContent = 'Probar conexión FCM (PING)';
+      pingButton.disabled = !d.fcm_registered || d.status !== 'ACTIVE';
+      pingButton.onclick = async () => {
+        if (!confirm('Enviar PING de prueba. No bloquea el equipo ni cambia su estado. ¿Continuar?')) return;
+        pingButton.disabled = true;
+        try {
+          const result = await api('/api/admin/devices/' + encodeURIComponent(d.id) + '/ping', {
+            method: 'POST',
+            body: '{}'
+          });
+          alert(result.message + '\nID: ' + result.commandId);
+        } catch(e) {
+          alert(e.message);
+        } finally {
+          pingButton.disabled = false;
+        }
+      };
+
+      const visibilityTitle = document.createElement('h4');
+      visibilityTitle.textContent = 'Visibilidad de la aplicación';
+
+      const visibilityNote = document.createElement('p');
+      visibilityNote.textContent = d.launcher_hidden
+        ? 'El icono de CREDIXCEL está oculto; la aplicación y sus servicios siguen activos.'
+        : 'El icono de CREDIXCEL está visible en el equipo.';
+
+      const hideAppButton = document.createElement('button');
+      hideAppButton.textContent = 'Ocultar APK en equipo enrolado';
+      hideAppButton.disabled = !d.enrollment_complete || !d.fcm_registered || Boolean(pendingAction);
+      hideAppButton.onclick = async () => {
+        if (!confirm('Ocultar únicamente el icono de CREDIXCEL en este equipo? La aplicación seguirá activa para recibir bloqueos y liberaciones.')) return;
+        hideAppButton.disabled = true;
+        try {
+          const result = await api('/api/admin/devices/' + encodeURIComponent(d.id) + '/visibility', {
+            method: 'POST', body: JSON.stringify({ visible: false })
+          });
+          alert(result.message + '\\nID de orden: ' + result.commandId);
+        } catch (e) { alert(e.message); }
+        finally { await loadDevices({ silent: true, refreshContractOptions: false }); }
+      };
+
+      const showAppButton = document.createElement('button');
+      showAppButton.textContent = 'Mostrar APK en equipo enrolado';
+      showAppButton.disabled = !d.enrollment_complete || !d.fcm_registered || !d.launcher_hidden || Boolean(pendingAction);
+      showAppButton.onclick = async () => {
+        if (!confirm('Restaurar el icono de CREDIXCEL en este equipo?')) return;
+        showAppButton.disabled = true;
+        try {
+          const result = await api('/api/admin/devices/' + encodeURIComponent(d.id) + '/visibility', {
+            method: 'POST', body: JSON.stringify({ visible: true })
+          });
+          alert(result.message + '\\nID de orden: ' + result.commandId);
+        } catch (e) { alert(e.message); }
+        finally { await loadDevices({ silent: true, refreshContractOptions: false }); }
+      };
+
+      const passwordTitle = document.createElement('h4');
+      passwordTitle.textContent = 'Protección de configuración';
+
+      const passwordStatus = document.createElement('p');
+      passwordStatus.textContent = d.config_password_configured
+        ? 'Contraseña administrativa individual configurada.'
+        : 'Todavía no hay contraseña configurada para este equipo.';
+
+      const configPassword = document.createElement('input');
+      configPassword.type = 'password';
+      configPassword.autocomplete = 'new-password';
+      configPassword.minLength = 8;
+      configPassword.maxLength = 128;
+      configPassword.placeholder = 'Nueva contraseña (mínimo 8 caracteres)';
+
+      const saveConfigPassword = document.createElement('button');
+      saveConfigPassword.textContent = d.config_password_configured
+        ? 'Cambiar contraseña de configuración'
+        : 'Establecer contraseña de configuración';
+      saveConfigPassword.disabled = !d.enrollment_complete;
+      saveConfigPassword.onclick = async () => {
+        if (configPassword.value.length < 8) {
+          alert('La contraseña debe tener al menos 8 caracteres.');
+          return;
+        }
+        if (!confirm('Guardar o cambiar la contraseña administrativa de este equipo?')) return;
+        saveConfigPassword.disabled = true;
+        try {
+          await api('/api/admin/devices/' + encodeURIComponent(d.id) + '/config-password', {
+            method: 'POST', body: JSON.stringify({ password: configPassword.value })
+          });
+          configPassword.value = '';
+          alert('Contraseña guardada. La aplicación la validará con el servidor antes de permitir cambios de configuración.');
+          await loadDevices({ silent: true, refreshContractOptions: false });
+        } catch (e) { alert(e.message); }
+        finally { saveConfigPassword.disabled = false; }
+      };
+
+      const imeiTitle = document.createElement('h4');
+      imeiTitle.textContent = 'Identificadores IMEI';
+
+      const imeiNote = document.createElement('p');
+      imeiNote.textContent = 'Captura manual. Android 15 puede impedir la lectura automática.';
+
+      const imei1Label = document.createElement('label');
+      imei1Label.textContent = 'IMEI 1';
+
+      const imei1 = document.createElement('input');
+      imei1.type = 'text';
+      imei1.inputMode = 'numeric';
+      imei1.maxLength = 15;
+      imei1.placeholder = '15 dígitos';
+      imei1.value = d.imei_1 || '';
+
+      const imei2Label = document.createElement('label');
+      imei2Label.textContent = 'IMEI 2';
+
+      const imei2 = document.createElement('input');
+      imei2.type = 'text';
+      imei2.inputMode = 'numeric';
+      imei2.maxLength = 15;
+      imei2.placeholder = '15 dígitos';
+      imei2.value = d.imei_2 || '';
+
+      const saveImei = document.createElement('button');
+      saveImei.textContent = 'Guardar IMEI';
+
+      saveImei.onclick = async () => {
+        try {
+          await api('/api/admin/devices/' + encodeURIComponent(d.id) + '/imei', {
+            method: 'PUT',
+            body: JSON.stringify({
+              imei1: imei1.value,
+              imei2: imei2.value
+            })
+          });
+
+          alert('IMEI guardados correctamente.');
+          await loadDevices();
+        } catch(e) {
+          alert(e.message);
+        }
+      };
+
+      const actionsTitle = document.createElement('h4');
+      actionsTitle.textContent = 'Control remoto CREDIXCEL';
+
+      const lockButton = document.createElement('button');
+      lockButton.textContent = 'Enviar bloqueo CREDIXCEL';
+      lockButton.disabled = !d.fcm_registered || Boolean(pendingAction) || !['ACTIVE','PAYMENT_DUE'].includes(d.status);
+      lockButton.onclick = async () => {
+        if (!confirm('Enviar LOCK al equipo ' + (d.device_name || d.id) + '? La pantalla administrativa CREDIXCEL se activará cuando Android permita procesar la orden. Si la app está en segundo plano, puede ser necesario tocar la notificación en el equipo.')) return;
+        lockButton.disabled = true;
+        try {
+          const result = await api('/api/admin/devices/' + encodeURIComponent(d.id) + '/lock', {
+            method: 'POST',
+            body: '{}'
+          });
+          alert(result.message + '\\nID de orden: ' + result.commandId + '\\nEl estado no se considera LOCKED hasta recibir el ACK autenticado.');
+        } catch(e) {
+          alert(e.message);
+        } finally {
+          await loadDevices();
+        }
+      };
+
+      const unlockButton = document.createElement('button');
+      unlockButton.textContent = 'Enviar liberación CREDIXCEL';
+      unlockButton.disabled = !d.fcm_registered || Boolean(pendingAction) || !d.unlock_ready || d.contract_status !== 'ACTIVE';
+      unlockButton.onclick = async () => {
+        if (!confirm('Enviar UNLOCK al equipo ' + (d.device_name || d.id) + '? Solo se liberará la pantalla administrativa CREDIXCEL; no se modifica ni elimina el PIN, patrón o contraseña de Android.')) return;
+        unlockButton.disabled = true;
+        try {
+          const result = await api('/api/admin/devices/' + encodeURIComponent(d.id) + '/unlock', {
+            method: 'POST',
+            body: '{}'
+          });
+          alert(result.message + '\\nID de orden: ' + result.commandId + '\\nEl estado será ACTIVE solo después del ACK autenticado.');
+        } catch(e) {
+          alert(e.message);
+        } finally {
+          await loadDevices();
+        }
+      };
+
+      const lockStatusNote = document.createElement('p');
+      lockStatusNote.setAttribute('aria-live', 'polite');
+      lockStatusNote.textContent = pendingAction === 'LOCK_DEVICE'
+        ? (d.pending_command_status === 'PROCESSING'
+          ? 'Bloqueo recibido por el equipo y en proceso. Esperando confirmación.'
+          : 'Bloqueo enviado. El equipo se bloqueará cuando recupere conexión a internet y confirme la orden. No es necesario enviarlo otra vez.')
+        : d.status === 'LOCKED'
+          ? 'Bloqueo confirmado por el equipo.'
+          : !d.fcm_registered
+            ? 'Bloqueo no disponible: el equipo aún no registra token FCM.'
+            : 'El equipo está habilitado para recibir una orden de bloqueo.';
+
+      const unlockStatusNote = document.createElement('p');
+      unlockStatusNote.setAttribute('aria-live', 'polite');
+      unlockStatusNote.textContent = pendingAction === 'UNLOCK_DEVICE'
+        ? (d.pending_command_status === 'PROCESSING'
+          ? 'Liberación recibida por el equipo y en proceso. Esperando confirmación.'
+          : 'Liberación enviada. Se aplicará cuando el equipo recupere conexión a internet y confirme la orden. No la envíes otra vez.')
+        : d.contract_status !== 'ACTIVE'
+          ? 'Liberación deshabilitada: falta un contrato ACTIVE asociado a este equipo.'
+          : !d.unlock_ready
+            ? 'Liberación deshabilitada: se requiere un bloqueo remoto ejecutado y confirmado por el equipo.'
+            : 'Bloqueo confirmado y contrato ACTIVE. La liberación está disponible; el estado cambiará tras el ACK autenticado.';
+
+      const adbButton = document.createElement('button');
+      adbButton.textContent = 'Preparar ADB';
+      adbButton.disabled = !d.id;
+      adbButton.onclick = () => startAdbEnrollment(d.id);
+
+      card.append(
+        title,
+        info,
+        adbButton,
+        recoveryButton,
+        pingButton,
+        visibilityTitle,
+        visibilityNote,
+        hideAppButton,
+        showAppButton,
+        passwordTitle,
+        passwordStatus,
+        configPassword,
+        saveConfigPassword,
+        actionsTitle,
+        lockButton,
+        lockStatusNote,
+        unlockButton,
+        unlockStatusNote,
+        imeiTitle,
+        imeiNote,
+        imei1Label,
+        document.createElement('br'),
+        imei1,
+        document.createElement('br'),
+        imei2Label,
+        document.createElement('br'),
+        imei2,
+        document.createElement('br'),
+        saveImei,
+        document.createElement('hr')
+      );
+
       root.append(card);
     });
-  } catch(e) { alert(e.message); }
+    if (refreshContractOptions) await loadContractOptions();
+  } catch(e) {
+    if (!silent) alert(e.message);
+  } finally {
+    devicesRefreshInFlight = false;
+  }
+}
+async function loadClients() {
+  try {
+    const rows = await api('/api/admin/clients');
+    const root = document.getElementById('clients');
+    root.replaceChildren();
+    if (!rows.length) {
+      root.textContent = 'No hay clientes registrados.';
+    } else {
+      rows.forEach(c => {
+        const row = document.createElement('div');
+        row.style.padding = '10px 0';
+        row.style.borderBottom = '1px solid #e2e8f0';
+        const info = document.createElement('p');
+        info.textContent = c.name + (c.phone ? ' · ' + c.phone : '') +
+          (c.email ? ' · ' + c.email : '') + ' · ID: ' + c.id +
+          (c.duplicate_of ? ' · DUPLICADO DE: ' + (c.duplicate_of_name || c.duplicate_of) : '');
+        row.append(info);
+        if (!c.duplicate_of) {
+          const edit = document.createElement('button');
+          edit.textContent = 'Editar cliente';
+          edit.onclick = () => beginClientEdit(c);
+          row.append(edit);
+        } else {
+          const note = document.createElement('small');
+          note.textContent = 'Registro histórico; no se puede editar ni asignar a contratos.';
+          row.append(note);
+        }
+        root.append(row);
+      });
+    }
+
+    const activeClients = rows.filter(c => !c.duplicate_of);
+    const contractSelect = document.getElementById('contractClient');
+    if (contractSelect) {
+      contractSelect.replaceChildren();
+      activeClients.forEach(c => {
+        const option = document.createElement('option');
+        option.value = c.id;
+        option.textContent = c.name + ' · ID: ' + String(c.id).slice(0, 8);
+        contractSelect.append(option);
+      });
+    }
+
+    activeClientRows = activeClients;
+    updateDuplicateClientControls();
+  } catch(e) {
+    document.getElementById('clients').textContent = e.message;
+  }
+}
+function updateDuplicateClientControls() {
+  const duplicateSelect = document.getElementById('duplicateClientSelect');
+  const targetSelect = document.getElementById('duplicateTargetSelect');
+  const markButton = document.getElementById('markDuplicateButton');
+  const message = document.getElementById('duplicateClientMessage');
+  if (!duplicateSelect || !targetSelect || !markButton) return;
+
+  const previousDuplicate = duplicateSelect.value;
+  const previousTarget = targetSelect.value;
+  duplicateSelect.replaceChildren();
+  targetSelect.replaceChildren();
+
+  const addPlaceholder = (select, label) => {
+    const option = document.createElement('option');
+    option.value = '';
+    option.textContent = label;
+    select.append(option);
+  };
+  const addClientOptions = (select, excludedId = '') => {
+    activeClientRows.filter(c => c.id !== excludedId).forEach(c => {
+      const option = document.createElement('option');
+      option.value = c.id;
+      option.textContent = c.name + ' · ID: ' + String(c.id).slice(0, 8);
+      select.append(option);
+    });
+  };
+
+  if (activeClientRows.length < 2) {
+    addPlaceholder(duplicateSelect, 'No hay clientes duplicados pendientes');
+    addPlaceholder(targetSelect, activeClientRows.length
+      ? activeClientRows[0].name + ' es el único cliente principal disponible'
+      : 'No hay clientes principales disponibles');
+    if (activeClientRows.length === 1) {
+      const onlyClient = activeClientRows[0];
+      const option = document.createElement('option');
+      option.value = onlyClient.id;
+      option.textContent = onlyClient.name + ' · ID: ' + String(onlyClient.id).slice(0, 8);
+      targetSelect.append(option);
+    }
+    duplicateSelect.disabled = true;
+    targetSelect.disabled = true;
+    markButton.disabled = true;
+    message.textContent = 'No hay clientes duplicados pendientes. Se necesitan al menos dos clientes activos.';
+    return;
+  }
+
+  addPlaceholder(duplicateSelect, 'Selecciona el cliente duplicado');
+  addPlaceholder(targetSelect, 'Selecciona el cliente principal');
+  addClientOptions(duplicateSelect, previousTarget);
+  addClientOptions(targetSelect, previousDuplicate);
+
+  if (previousDuplicate && [...duplicateSelect.options].some(o => o.value === previousDuplicate)) {
+    duplicateSelect.value = previousDuplicate;
+  }
+  if (previousTarget && [...targetSelect.options].some(o => o.value === previousTarget)) {
+    targetSelect.value = previousTarget;
+  }
+
+  duplicateSelect.onchange = updateDuplicateClientControls;
+  targetSelect.onchange = updateDuplicateClientControls;
+  duplicateSelect.disabled = false;
+  targetSelect.disabled = false;
+  markButton.disabled = !duplicateSelect.value || !targetSelect.value ||
+    duplicateSelect.value === targetSelect.value;
+  message.textContent = '';
+}
+
+async function loadContractOptions() {
+  try {
+    const [clients, devices] = await Promise.all([
+      api('/api/admin/clients'),
+      api('/api/admin/devices')
+    ]);
+    const clientSelect = document.getElementById('contractClient');
+    const deviceSelect = document.getElementById('contractDevice');
+    clientSelect.replaceChildren();
+    deviceSelect.replaceChildren();
+
+    // Deduplicate by database ID so repeated refreshes never accumulate options.
+    const uniqueDevices = [...new Map(devices.map(d => [d.id, d])).values()];
+    uniqueDevices.filter(d => d.device_token).forEach(d => {
+      const option = document.createElement('option');
+      option.value = d.id;
+      const code = d.enrollment_code || 'sin código';
+      const shortId = String(d.id || '').slice(0, 8);
+      option.textContent = (d.device_name || 'Equipo') + ' · Código: ' + code +
+        ' · ' + d.status + ' · ID: ' + shortId +
+        (d.contract_status === 'ACTIVE' ? ' · Contrato ACTIVE' : d.contract_id ? ' · Contrato anterior' : ' · Sin contrato');
+      option.disabled = d.contract_status === 'ACTIVE';
+      deviceSelect.append(option);
+    });
+    clients.filter(c => !c.duplicate_of).forEach(c => {
+      const option = document.createElement('option');
+      option.value = c.id;
+      option.textContent = c.name + ' · ID: ' + String(c.id).slice(0, 8);
+      clientSelect.append(option);
+    });
+    if (!devices.some(d => d.device_token && d.contract_status !== 'ACTIVE')) {
+      document.getElementById('contractMessage').textContent =
+        'No hay equipos enrolados disponibles sin contrato asociado.';
+    }
+  } catch(e) {
+    document.getElementById('contractMessage').textContent = e.message;
+  }
+}
+function beginClientEdit(client) {
+  editingClientId = client.id;
+  document.getElementById('clientName').value = client.name || '';
+  document.getElementById('clientPhone').value = client.phone || '';
+  document.getElementById('clientEmail').value = client.email || '';
+  document.getElementById('createClientButton').textContent = 'Guardar cambios';
+  document.getElementById('cancelClientEditButton').classList.remove('hidden');
+  document.getElementById('clientFormMessage').textContent = 'Editando cliente ' + client.id;
+  document.getElementById('clientName').focus();
+}
+
+function cancelClientEdit() {
+  editingClientId = null;
+  document.getElementById('clientName').value = '';
+  document.getElementById('clientPhone').value = '';
+  document.getElementById('clientEmail').value = '';
+  document.getElementById('createClientButton').textContent = 'Registrar cliente';
+  document.getElementById('cancelClientEditButton').classList.add('hidden');
+  document.getElementById('clientFormMessage').textContent = '';
+}
+
+async function markClientDuplicate() {
+  const duplicateId = document.getElementById('duplicateClientSelect').value;
+  const primaryId = document.getElementById('duplicateTargetSelect').value;
+  const message = document.getElementById('duplicateClientMessage');
+  if (activeClientRows.length < 2) {
+    message.textContent = 'No hay clientes duplicados pendientes.';
+    return;
+  }
+  if (!duplicateId || !primaryId || duplicateId === primaryId) {
+    message.textContent = 'Selecciona dos clientes diferentes.';
+    return;
+  }
+  if (!confirm('Marcar el primer cliente como duplicado del segundo. Se conservará su auditoría y no se borrará ningún registro. ¿Continuar?')) return;
+  try {
+    await api('/api/admin/clients/' + encodeURIComponent(duplicateId) + '/mark-duplicate', {
+      method: 'POST',
+      body: JSON.stringify({ primaryClientId: primaryId })
+    });
+    message.textContent = 'Registro marcado como duplicado. El historial se conservó.';
+    await loadClients();
+    await loadContractOptions();
+    await loadDashboard();
+  } catch(e) {
+    message.textContent = e.message;
+  }
+}
+
+async function createClient() {
+  if (clientCreateInFlight) return;
+
+  const name = document.getElementById('clientName').value.trim();
+  if (!name) {
+    alert('Escribe el nombre del cliente.');
+    return;
+  }
+
+  const button = document.getElementById('createClientButton');
+  clientCreateInFlight = true;
+  button.disabled = true;
+  const body = {
+    name,
+    phone: document.getElementById('clientPhone').value.trim(),
+    email: document.getElementById('clientEmail').value.trim()
+  };
+
+  try {
+    if (editingClientId) {
+      button.textContent = 'Guardando...';
+      const result = await api('/api/admin/clients/' + encodeURIComponent(editingClientId), {
+        method: 'PUT',
+        body: JSON.stringify(body)
+      });
+      cancelClientEdit();
+      document.getElementById('clientFormMessage').textContent = 'Cliente actualizado: ' + result.id;
+    } else {
+      if (!clientCreateRequestKey) clientCreateRequestKey = crypto.randomUUID();
+      button.textContent = 'Registrando...';
+      const result = await api('/api/admin/clients', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': clientCreateRequestKey },
+        body: JSON.stringify(body)
+      });
+      clientCreateRequestKey = null;
+      document.getElementById('clientName').value = '';
+      document.getElementById('clientPhone').value = '';
+      document.getElementById('clientEmail').value = '';
+      document.getElementById('clientFormMessage').textContent =
+        (result.duplicate ? 'Solicitud repetida reconocida. ' : 'Cliente registrado. ') +
+        'ID: ' + result.id;
+    }
+    await loadClients();
+    await loadContractOptions();
+    await loadContracts();
+  } catch(e) {
+    alert(e.message);
+  } finally {
+    clientCreateInFlight = false;
+    button.disabled = false;
+    button.textContent = editingClientId ? 'Guardar cambios' : 'Registrar cliente';
+  }
+}
+async function loadContracts() {
+  const root = document.getElementById('contracts');
+  root.textContent = 'Consultando contratos...';
+  try {
+    const rows = await api('/api/admin/contracts');
+    root.textContent = rows.length
+      ? rows.map(c => [
+          'Contrato: ' + c.id,
+          'Estado: ' + c.status,
+          'Cliente: ' + c.client_name + ' · ID: ' + c.client_id,
+          'Equipo: ' + (c.device_name || 'Sin equipo') +
+            (c.enrollment_code ? ' · Código: ' + c.enrollment_code : ''),
+          'Monto total: ' + Number(c.total_amount || 0).toFixed(2),
+          'Pago mensual: ' + Number(c.monthly_amount || 0).toFixed(2)
+        ].join('\\n')).join('\n\n')
+      : 'No hay contratos registrados.';
+  } catch(e) {
+    root.textContent = 'No se pudieron consultar los contratos: ' + e.message;
+  }
+}
+
+async function createContract() {
+  const clientId = document.getElementById('contractClient').value;
+  const deviceId = document.getElementById('contractDevice').value;
+  if (!clientId || !deviceId) {
+    alert('Selecciona un cliente y un equipo enrolado.');
+    return;
+  }
+  const totalAmount = Number(document.getElementById('contractTotal').value || 0);
+  const monthlyAmount = Number(document.getElementById('contractMonthly').value || 0);
+  const dueDay = Number(document.getElementById('contractDueDay').value || 1);
+  if (!Number.isFinite(totalAmount) || totalAmount < 0 ||
+      !Number.isFinite(monthlyAmount) || monthlyAmount < 0 ||
+      !Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
+    alert('Revisa los montos y el día de pago.');
+    return;
+  }
+  try {
+    await api('/api/admin/contracts', {
+      method: 'POST',
+      body: JSON.stringify({ clientId, deviceId, totalAmount, monthlyAmount, dueDay })
+    });
+    document.getElementById('contractMessage').textContent =
+      'Contrato ACTIVE creado y asociado. Actualiza la lista de equipos para verificarlo.';
+    await loadClients();
+    await loadContractOptions();
+    await loadDevices();
+    await loadContracts();
+  } catch(e) {
+    document.getElementById('contractMessage').textContent = e.message;
+  }
+}
+async function loadAudit() {
+  const root = document.getElementById('audit');
+  root.textContent = 'Consultando auditoría...';
+  try {
+    const rows = await api('/api/admin/audit');
+    if (!Array.isArray(rows) || rows.length === 0) {
+      root.textContent = 'No hay eventos de auditoría registrados.';
+      return;
+    }
+    root.textContent = rows.map(event => [
+      'Fecha: ' + (event.created_at || 'Sin fecha'),
+      'Acción: ' + (event.action || 'Sin acción'),
+      'Entidad: ' + (event.entity || ''),
+      'ID de entidad: ' + (event.entity_id || ''),
+      'Detalles: ' + (event.details || '')
+    ].join('\\n')).join('\n\n');
+  } catch (e) {
+    root.textContent = 'No se pudo consultar la auditoría: ' + e.message;
+  }
+}
+function logout() {
+  if (devicesRefreshTimer) {
+    clearInterval(devicesRefreshTimer);
+    devicesRefreshTimer = null;
+  }
+  token = '';
+  document.getElementById('panel').classList.add('hidden');
+  document.getElementById('login').classList.remove('hidden');
 }
 async function startAdbEnrollment(deviceId) {
   const output = document.getElementById('adbEnrollmentInfo');
@@ -191,17 +1042,7 @@ async function checkAdbEnrollment() {
       (s.result ? '\\nResultado: '+s.result : '');
   } catch(e) { output.textContent = 'No se pudo consultar la sesión: '+e.message; }
 }
-async function loadClients() {
-  try {
-    document.getElementById('clients').textContent =
-      JSON.stringify(await api('/api/admin/clients'),null,2);
-  } catch(e) { alert(e.message); }
-}
-function logout() {
-  token = '';
-  document.getElementById('panel').classList.add('hidden');
-  document.getElementById('login').classList.remove('hidden');
-}
+
 </script>
 </body>
 </html>
