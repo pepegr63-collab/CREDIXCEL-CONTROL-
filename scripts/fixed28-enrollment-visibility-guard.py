@@ -39,8 +39,143 @@ replace_once(
     "Prefs.enrollmentComplete"
 )
 
+
+# Persist command execution results so an ACK retry never repeats an UNLOCK operation.
+replace_once(
+    prefs,
+    """    fun clearPendingCommand() {
+        p.edit().remove("pending_command_id").remove("pending_command_action").commit()
+    }
+""",
+    """    var pendingCommandResult: String?
+        get() = p.getString("pending_command_result", null)
+        set(value) { p.edit().putString("pending_command_result", value).commit() }
+
+    var pendingCommandSuccess: Boolean?
+        get() = if (p.contains("pending_command_success")) p.getBoolean("pending_command_success", false) else null
+        set(value) {
+            if (value == null) p.edit().remove("pending_command_success").commit()
+            else p.edit().putBoolean("pending_command_success", value).commit()
+        }
+
+    fun savePendingCommandResult(success: Boolean, result: String): Boolean =
+        p.edit().putBoolean("pending_command_success", success)
+            .putString("pending_command_result", result).commit()
+
+    fun clearPendingCommand() {
+        p.edit().remove("pending_command_id")
+            .remove("pending_command_action")
+            .remove("pending_command_result")
+            .remove("pending_command_success")
+            .commit()
+    }
+""",
+    "Prefs durable command result"
+)
+
 main = base / "MainActivity.kt"
 text = main.read_text(encoding="utf-8")
+
+replace_once(
+    main,
+    """    private fun processPendingCommand() {
+        if (commandProcessing || !::prefs.isInitialized) return
+        val commandId = prefs.pendingCommandId ?: return
+        val action = prefs.pendingCommandAction ?: return
+        commandProcessing = true
+        lifecycleScope.launch {
+            try {
+                val (success, result) = when (action) {
+                    "LOCK_DEVICE" -> {
+                        val message = activateKiosk()
+                        (prefs.protectionActive && getSystemService(ActivityManager::class.java).lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED) to message
+                    }
+                    "UNLOCK_DEVICE" -> {
+                        val message = releaseKiosk()
+                        (!prefs.protectionActive && getSystemService(ActivityManager::class.java).lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE) to message
+                    }
+                    else -> false to "UNSUPPORTED_COMMAND:$action"
+                }
+                val acknowledged = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val id = prefs.deviceId ?: error("MISSING_DEVICE_ID")
+                        val deviceToken = prefs.token ?: error("MISSING_DEVICE_TOKEN")
+                        buildApi(prefs.serverUrl).acknowledgeCommand(CommandAckRequest(id, deviceToken, commandId, success, result)).acknowledged
+                    }.getOrDefault(false)
+                }
+                if (acknowledged) {
+                    prefs.clearPendingCommand()
+                    if (action == "UNLOCK_DEVICE" && success) {
+                        returnToSystemHome()
+                    }
+                }
+            } finally {
+                commandProcessing = false
+            }
+        }
+    }
+""",
+    """    private fun processPendingCommand() {
+        if (commandProcessing || !::prefs.isInitialized) return
+        val commandId = prefs.pendingCommandId ?: return
+        val action = prefs.pendingCommandAction ?: return
+        commandProcessing = true
+        lifecycleScope.launch {
+            try {
+                // Reuse a saved result after process/network failure; never repeat a completed UNLOCK.
+                val cachedResult = prefs.pendingCommandResult
+                val outcome = if (cachedResult != null && prefs.pendingCommandSuccess != null) {
+                    (prefs.pendingCommandSuccess == true) to cachedResult
+                } else {
+                    val executed = when (action) {
+                        "LOCK_DEVICE" -> {
+                            val message = activateKiosk()
+                            (prefs.protectionActive && getSystemService(ActivityManager::class.java).lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED) to message
+                        }
+                        "UNLOCK_DEVICE" -> {
+                            val message = releaseKiosk()
+                            (!prefs.protectionActive && getSystemService(ActivityManager::class.java).lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE) to message
+                        }
+                        else -> false to "UNSUPPORTED_COMMAND:$action"
+                    }
+                    check(prefs.savePendingCommandResult(executed.first, executed.second)) {
+                        "PENDING_COMMAND_RESULT_NOT_PERSISTED"
+                    }
+                    executed
+                }
+                val (success, result) = outcome
+                val acknowledged = withContext(Dispatchers.IO) {
+                    var accepted = false
+                    for (attempt in 0 until 5) {
+                        try {
+                            val id = prefs.deviceId ?: error("MISSING_DEVICE_ID")
+                            val deviceToken = prefs.token ?: error("MISSING_DEVICE_TOKEN")
+                            accepted = buildApi(prefs.serverUrl).acknowledgeCommand(
+                                CommandAckRequest(id, deviceToken, commandId, success, result)
+                            ).acknowledged
+                            if (accepted) break
+                        } catch (error: Exception) {
+                            android.util.Log.w("CredixcelCommand", "ACK attempt ${attempt + 1} failed", error)
+                        }
+                        if (attempt < 4) delay(1_000L shl attempt)
+                    }
+                    accepted
+                }
+                if (acknowledged) {
+                    prefs.clearPendingCommand()
+                    if (action == "UNLOCK_DEVICE" && success) returnToSystemHome()
+                } else {
+                    android.util.Log.e("CredixcelCommand", "ACK remains pending; saved result retained for retry on next resume")
+                }
+            } finally {
+                commandProcessing = false
+            }
+        }
+    }
+""",
+    "MainActivity durable UNLOCK ACK retry"
+)
+
 if "import androidx.compose.runtime.LaunchedEffect" not in text:
     text = text.replace(
         "import androidx.compose.runtime.Composable\n",
@@ -128,6 +263,76 @@ text = text.replace(
     1
 )
 main.write_text(text, encoding="utf-8")
+
+service = base / "messaging/CredixcelMessagingService.kt"
+replace_once(
+    service,
+    """        val intent = Intent(this, MainActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        )
+        return try {
+            val options = ActivityOptions.makeBasic()
+            if (action == "LOCK_DEVICE" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                options.setLockTaskEnabled(true)
+            }
+            startActivity(intent, options.toBundle())
+            true
+        } catch (e: Exception) {
+            Log.w("CredixcelFCM", "Android did not allow automatic command activity launch", e)
+            false
+        }
+""",
+    """        val intent = Intent(this, MainActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        )
+        return try {
+            val creatorOptions = ActivityOptions.makeBasic()
+            if (Build.VERSION.SDK_INT >= 34) {
+                creatorOptions.pendingIntentCreatorBackgroundActivityStartMode =
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+            }
+            val requestCode = if (action == "UNLOCK_DEVICE") 1208 else 1209
+            val pending = PendingIntent.getActivity(
+                this, requestCode, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                creatorOptions.toBundle()
+            )
+            val sendOptions = ActivityOptions.makeBasic()
+            if (Build.VERSION.SDK_INT >= 34) {
+                sendOptions.pendingIntentBackgroundActivityStartMode =
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+            }
+            if (action == "LOCK_DEVICE" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                sendOptions.setLockTaskEnabled(true)
+            }
+            pending.send(this, 0, null, null, null, null, sendOptions.toBundle())
+            true
+        } catch (e: Exception) {
+            Log.w("CredixcelFCM", "Android did not allow automatic command activity launch", e)
+            false
+        }
+""",
+    "FCM PendingIntent BAL opt-in for authenticated commands"
+)
+replace_once(
+    service,
+    """        val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val pending = PendingIntent.getActivity(this, 1207, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+""",
+    """        val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val creatorOptions = ActivityOptions.makeBasic()
+        if (Build.VERSION.SDK_INT >= 34) {
+            creatorOptions.pendingIntentCreatorBackgroundActivityStartMode =
+                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+        }
+        val pending = PendingIntent.getActivity(
+            this, 1207, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            creatorOptions.toBundle()
+        )
+""",
+    "Notification PendingIntent BAL opt-in"
+)
 
 # Persist only after the server returns an explicit completion confirmation.
 main_text = main.read_text(encoding="utf-8")
