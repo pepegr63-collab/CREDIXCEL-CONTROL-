@@ -478,7 +478,8 @@ app.post('/api/device/commands/claim', async (req, res, next) => {
        WHERE id=$1 AND device_id=$2
          AND (
            status='SENT'
-           OR (status='PROCESSING' AND COALESCE(sent_at, created_at)::timestamptz < $3::timestamptz - INTERVAL '5 minutes')
+           OR (status='PROCESSING' AND action IN ('HIDE_APP','SHOW_APP','PING')
+               AND COALESCE(sent_at, created_at)::timestamptz < $3::timestamptz - INTERVAL '5 minutes')
          )
        RETURNING id, action`,
       [commandId, deviceId, claimedAt]
