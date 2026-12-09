@@ -405,6 +405,46 @@ jobs:
           set -euo pipefail
           python3 scripts/fixed28-enrollment-visibility-guard.py "$PROJECT_DIR"
 
+      - name: Validate enrollment guard, launcher safety, and visibility recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$PROJECT_DIR" <<'PY'
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = Path(sys.argv[1])
+          base = root / "android/app/src/main"
+          main = (base / "java/com/credixcel/control/MainActivity.kt").read_text()
+          api = (base / "java/com/credixcel/control/network/Api.kt").read_text()
+          prefs = (base / "java/com/credixcel/control/data/Prefs.kt").read_text()
+          service = (base / "java/com/credixcel/control/messaging/CredixcelMessagingService.kt").read_text()
+          manifest = ET.parse(base / "AndroidManifest.xml").getroot()
+          android = "{http://schemas.android.com/apk/res/android}"
+          app = manifest.find("application")
+          assert "configProtected = hasCredentials && enrollmentComplete" in main
+          assert "remoteState.enrollmentComplete" in main
+          assert "prefs.enrollmentComplete = true" in main
+          assert "val enrollmentComplete: Boolean = false" in api
+          assert 'getBoolean("enrollment_complete", false)' in prefs
+          assert '"$packageName.LauncherAlias"' in service
+          assert "acknowledgeWithRetry" in service
+          activities = {x.get(android + "name"): x for x in app.findall("activity")}
+          aliases = {x.get(android + "name"): x for x in app.findall("activity-alias")}
+          assert ".MainActivity" in activities and ".LauncherAlias" in aliases
+          main_launcher = any(
+              "android.intent.category.LAUNCHER" in [c.get(android + "name") for c in f.findall("category")]
+              for f in activities[".MainActivity"].findall("intent-filter")
+          )
+          alias_launcher = any(
+              "android.intent.category.LAUNCHER" in [c.get(android + "name") for c in f.findall("category")]
+              for f in aliases[".LauncherAlias"].findall("intent-filter")
+          )
+          assert not main_launcher and alias_launcher
+          print("PASS: completion guard, persisted server confirmation, launcher alias, and ACK retry")
+          PY
+          node --check server.js
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -463,4 +503,4 @@ jobs:
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
-# Rebuild after correcting the ComponentName import in fixed27.
+# Isolated 1.4.10 candidate; never deploy or install as part of this workflow.
