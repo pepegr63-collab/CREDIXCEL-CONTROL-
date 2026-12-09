@@ -1,0 +1,122 @@
+diff -ruN baseline/main/AndroidManifest.xml src/main/AndroidManifest.xml
+--- baseline/main/AndroidManifest.xml
++++ src/main/AndroidManifest.xml
+@@ -17,13 +17,14 @@
+                 <category android:name="android.intent.category.DEFAULT" />
+             </intent-filter>
+         </activity>
+-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:lockTaskMode="if_whitelisted">
+-            <intent-filter>
+-                <action android:name="android.intent.action.MAIN" />
+-                <category android:name="android.intent.category.LAUNCHER" />
+-            </intent-filter>
+-            
+-            </activity>
++        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:lockTaskMode="if_whitelisted" />
++        <!-- Launcher icon is independent from the managed HOME alias and target activity. -->
++        <activity-alias android:name=".LauncherAlias" android:targetActivity=".MainActivity" android:enabled="true" android:exported="true">
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++        </activity-alias>
+diff -ruN baseline/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt
+--- baseline/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt
++++ src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt
+@@ -22,6 +22,7 @@
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.SupervisorJob
+ import kotlinx.coroutines.launch
++import kotlinx.coroutines.delay
+ import kotlinx.serialization.json.Json
+ import okhttp3.OkHttpClient
+ import okhttp3.MediaType.Companion.toMediaType
+@@ -72,19 +73,28 @@
+                 val serviceApi = api(prefs.serverUrl)
+                 val claimed = serviceApi.claimCommand(CommandClaimRequest(deviceId, deviceToken, commandId))
+                 if (claimed.commandId != commandId || claimed.action != pushedAction) {
+-                    serviceApi.acknowledgeCommand(CommandAckRequest(deviceId, deviceToken, commandId, false, "COMMAND_PAYLOAD_MISMATCH"))
++                    acknowledgeWithRetry(serviceApi, CommandAckRequest(deviceId, deviceToken, commandId, false, "COMMAND_PAYLOAD_MISMATCH"))
+                     return@runCatching
+                 }
+                 when (claimed.action) {
+-                    "PING" -> serviceApi.acknowledgeCommand(
++                    "PING" -> acknowledgeWithRetry(
++                        serviceApi,
+                         CommandAckRequest(deviceId, deviceToken, commandId, true, "PING_RECEIVED")
+                     )
+                     "HIDE_APP", "SHOW_APP" -> {
+                         val hide = claimed.action == "HIDE_APP"
+-                        val component = ComponentName(this@CredixcelMessagingService, MainActivity::class.java)
++                        val activityComponent = ComponentName(this@CredixcelMessagingService, MainActivity::class.java)
++                        val launcherAlias = ComponentName(packageName, "$packageName.LauncherAlias")
+                         val success = runCatching {
++                            // MainActivity remains enabled as the target for FCM, notifications and HOME.
+                             packageManager.setComponentEnabledSetting(
+-                                component,
++                                activityComponent,
++                                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
++                                android.content.pm.PackageManager.DONT_KILL_APP
++                            )
++                            // Only the LAUNCHER alias is toggled; ManagedHomeAlias is never touched.
++                            packageManager.setComponentEnabledSetting(
++                                launcherAlias,
+                                 if (hide) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                                 else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                                 android.content.pm.PackageManager.DONT_KILL_APP
+@@ -92,18 +102,19 @@
+                             prefs.launcherHidden = hide
+                             true
+                         }.getOrDefault(false)
+-                        serviceApi.acknowledgeCommand(
++                        acknowledgeWithRetry(
++                            serviceApi,
+                             CommandAckRequest(
+                                 deviceId, deviceToken, commandId, success,
+-                                if (success && hide) "APP_ICON_HIDDEN_PACKAGE_AND_SERVICES_REMAIN_ACTIVE"
+-                                else if (success) "APP_ICON_RESTORED"
++                                if (success && hide) "LAUNCHER_ALIAS_HIDDEN_ACTIVITY_HOME_AND_FCM_REMAIN_ENABLED"
++                                else if (success) "LAUNCHER_ALIAS_RESTORED_HOME_ALIAS_UNCHANGED"
+                                 else "APP_ICON_VISIBILITY_CHANGE_FAILED"
+                             )
+                         )
+                     }
+                     "LOCK_DEVICE", "UNLOCK_DEVICE" -> {
+                         if (!prefs.pendingCommandId.isNullOrBlank()) {
+-                            serviceApi.acknowledgeCommand(CommandAckRequest(deviceId, deviceToken, commandId, false, "ANOTHER_COMMAND_PENDING"))
++                            acknowledgeWithRetry(serviceApi, CommandAckRequest(deviceId, deviceToken, commandId, false, "ANOTHER_COMMAND_PENDING"))
+                         } else {
+                             prefs.savePendingCommand(commandId, claimed.action)
+@@ -114,13 +125,32 @@
+                             showCommandNotification(claimed.action, launched)
+                         }
+                     }
+-                    else -> serviceApi.acknowledgeCommand(
++                    else -> acknowledgeWithRetry(
++                        serviceApi,
+                         CommandAckRequest(deviceId, deviceToken, commandId, false, "UNSUPPORTED_COMMAND:${claimed.action}")
+                     )
+                 }
+             }
+         }
+     }
++    /** Retry ACKs because the server makes identical final ACKs idempotent. */
++    private suspend fun acknowledgeWithRetry(
++        serviceApi: CredixcelApi,
++        request: CommandAckRequest
++    ) {
++        var lastError: Exception? = null
++        repeat(3) { attempt ->
++            try {
++                serviceApi.acknowledgeCommand(request)
++                return
++            } catch (error: Exception) {
++                lastError = error
++                if (attempt < 2) delay(1_000L shl attempt)
++            }
++        }
++        throw lastError ?: IllegalStateException("No se pudo confirmar la orden")
++    }
++
+     private fun launchCommandActivity(action: String, prefs: Prefs): Boolean {
+         if (action == "LOCK_DEVICE") {
