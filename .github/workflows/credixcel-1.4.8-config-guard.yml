@@ -421,6 +421,7 @@ jobs:
           api = (base / "java/com/credixcel/control/network/Api.kt").read_text()
           prefs = (base / "java/com/credixcel/control/data/Prefs.kt").read_text()
           service = (base / "java/com/credixcel/control/messaging/CredixcelMessagingService.kt").read_text()
+          backend = Path("server.js").read_text()
           manifest = ET.parse(base / "AndroidManifest.xml").getroot()
           android = "{http://schemas.android.com/apk/res/android}"
           app = manifest.find("application")
@@ -431,6 +432,12 @@ jobs:
           assert 'getBoolean("enrollment_complete", false)' in prefs
           assert '"$packageName.LauncherAlias"' in service
           assert "acknowledgeWithRetry" in service
+          assert "delay(1000)" in main, "Enrollment sync must debounce server URL edits"
+          create_commands = backend.index("CREATE TABLE IF NOT EXISTS device_commands")
+          alter_claimed_at = backend.index("ALTER TABLE device_commands ADD COLUMN IF NOT EXISTS claimed_at")
+          assert create_commands < alter_claimed_at, "device_commands must exist before claimed_at migration"
+          create_block = backend[create_commands:backend.index(");", create_commands)]
+          assert "claimed_at TEXT" in create_block, "Fresh device_commands table must include claimed_at"
           activities = {x.get(android + "name"): x for x in app.findall("activity")}
           aliases = {x.get(android + "name"): x for x in app.findall("activity-alias")}
           assert ".MainActivity" in activities and ".LauncherAlias" in aliases
@@ -443,7 +450,7 @@ jobs:
               for f in aliases[".LauncherAlias"].findall("intent-filter")
           )
           assert not main_launcher and alias_launcher
-          print("PASS: completion guard, persisted server confirmation, launcher alias, and ACK retry")
+          print("PASS: enrollment guard, debounced sync, safe DB migration order, launcher alias, and ACK retry")
           PY
           node --check server.js
       - name: Export generated Android source for lock-task review
