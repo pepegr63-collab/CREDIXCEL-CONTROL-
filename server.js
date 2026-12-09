@@ -167,8 +167,6 @@ async function initDb() {
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS launcher_hidden BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS config_password_salt TEXT;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS config_password_hash TEXT;
-    ALTER TABLE device_commands ADD COLUMN IF NOT EXISTS claimed_at TEXT;
-
     CREATE TABLE IF NOT EXISTS device_commands (
       id TEXT PRIMARY KEY,
       device_id TEXT NOT NULL REFERENCES devices(id),
@@ -177,8 +175,10 @@ async function initDb() {
       created_at TEXT NOT NULL,
       sent_at TEXT,
       completed_at TEXT,
-      result TEXT
+      result TEXT,
+      claimed_at TEXT
     );
+    ALTER TABLE device_commands ADD COLUMN IF NOT EXISTS claimed_at TEXT;
     CREATE INDEX IF NOT EXISTS device_commands_device_status_idx
       ON device_commands(device_id, status, created_at);
 
