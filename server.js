@@ -470,11 +470,18 @@ app.post('/api/device/commands/claim', async (req, res, next) => {
       [deviceId, deviceToken]
     );
     if (!device.rowCount) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+    // Claim once, but allow recovery if a worker/device died while processing.
+    // sent_at becomes the processing lease timestamp; a stale lease can be reclaimed after 5 minutes.
+    const claimedAt = now();
     const result = await pool.query(
-      `UPDATE device_commands SET status='PROCESSING'
-       WHERE id=$1 AND device_id=$2 AND status='SENT'
+      `UPDATE device_commands SET status='PROCESSING', sent_at=$3
+       WHERE id=$1 AND device_id=$2
+         AND (
+           status='SENT'
+           OR (status='PROCESSING' AND COALESCE(sent_at, created_at)::timestamptz < $3::timestamptz - INTERVAL '5 minutes')
+         )
        RETURNING id, action`,
-      [commandId, deviceId]
+      [commandId, deviceId, claimedAt]
     );
     if (!result.rowCount) return res.status(404).json({ error: 'Orden no disponible.' });
     res.json({ commandId: result.rows[0].id, action: result.rows[0].action });
@@ -673,7 +680,12 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
       ) AS unlock_ready,
       pending.id AS pending_command_id,
       pending.action AS pending_command_action,
-      pending.status AS pending_command_status
+      pending.status AS pending_command_status,
+      visibility.id AS visibility_command_id,
+      visibility.action AS visibility_command_action,
+      visibility.status AS visibility_command_status,
+      visibility.result AS visibility_command_result,
+      visibility.completed_at AS visibility_command_completed_at
       FROM devices d
       LEFT JOIN LATERAL (
         SELECT id, action, status
@@ -684,6 +696,14 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
         ORDER BY created_at DESC, id DESC
         LIMIT 1
       ) pending ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT id, action, status, result, completed_at
+        FROM device_commands
+        WHERE device_id=d.id
+          AND action IN ('HIDE_APP','SHOW_APP')
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+      ) visibility ON TRUE
       LEFT JOIN LATERAL (
         SELECT id, client_id, status
         FROM contracts
