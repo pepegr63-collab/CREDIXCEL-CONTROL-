@@ -21,6 +21,7 @@ on:
       - feature/global-lock-screen-message-android
       - feature/1.4.8-config-guard-panel
       - feature/1.4.9-launcher-alias-ack-retry
+      - feature/1.4.10-visibility-recovery-enrollment-guard
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
