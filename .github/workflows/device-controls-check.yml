@@ -1,0 +1,38 @@
+name: CREDIXCEL device controls validation
+
+on:
+  push:
+    branches:
+      - feature/device-config-password-visibility-controls
+    paths:
+      - 'server.js'
+      - 'public/index.html'
+      - '.github/workflows/device-controls-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate backend JavaScript syntax
+        run: node --check server.js
+      - name: Validate inline panel JavaScript syntax
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          html = Path('public/index.html').read_text()
+          scripts = re.findall(r'<script(?:\\s[^>]*)?>([\\s\\S]*?)</script>', html, re.I)
+          if not scripts:
+              raise SystemExit('No se encontró JavaScript inline para validar')
+          Path('/tmp/credixcel-panel-check.js').write_text('\\n'.join(scripts))
+          PY
+          node --check /tmp/credixcel-panel-check.js
