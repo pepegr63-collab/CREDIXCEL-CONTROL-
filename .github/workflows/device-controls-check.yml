@@ -30,9 +30,9 @@ jobs:
           from pathlib import Path
           import re
           html = Path('public/index.html').read_text()
-          scripts = re.findall(r'<script(?:\\s[^>]*)?>([\\s\\S]*?)</script>', html, re.I)
+          scripts = re.findall(r'<script[^>]*>([\s\S]*?)</script>', html, re.I)
           if not scripts:
               raise SystemExit('No se encontró JavaScript inline para validar')
-          Path('/tmp/credixcel-panel-check.js').write_text('\\n'.join(scripts))
+          Path('/tmp/credixcel-panel-check.js').write_text('\n'.join(scripts))
           PY
           node --check /tmp/credixcel-panel-check.js
