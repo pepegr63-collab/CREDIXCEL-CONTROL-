@@ -351,4 +351,47 @@ main_text = main_text.replace(anchor, """        if (!completed.completed || !co
 """, 1)
 main.write_text(main_text, encoding="utf-8")
 
-print("PASS: configuración protegida solo tras confirmación remota de enrolamiento completo.")
+
+
+# Keep the Android notification shade available in Lock Task so the authenticated
+# UNLOCK notification remains reachable when BAL blocks an automatic Activity launch.
+device = base / "device/DeviceActions.kt"
+replace_once(
+    device,
+    """            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                manager.setLockTaskFeatures(admin(context), 0)
+            }
+""",
+    """            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                // Expose notifications only; do not enable HOME, OVERVIEW, or QUICK_SETTINGS.
+                manager.setLockTaskFeatures(
+                    admin(context),
+                    DevicePolicyManager.LOCK_TASK_FEATURE_NOTIFICATIONS
+                )
+                android.util.Log.i(
+                    "CredixcelKiosk",
+                    "Lock Task notification shade enabled; HOME/OVERVIEW/QUICK_SETTINGS remain disabled"
+                )
+            }
+""",
+    "Lock Task notification fallback for authenticated UNLOCK"
+)
+
+# Clear any previous command outcome atomically when a new command is persisted.
+replace_once(
+    prefs,
+    """    fun savePendingCommand(id: String, action: String): Boolean =
+        p.edit().putString("pending_command_id", id).putString("pending_command_action", action).commit()
+""",
+    """    fun savePendingCommand(id: String, action: String): Boolean =
+        p.edit()
+            .putString("pending_command_id", id)
+            .putString("pending_command_action", action)
+            .remove("pending_command_result")
+            .remove("pending_command_success")
+            .commit()
+""",
+    "Prefs clear stale command result"
+)
+
+print("PASS: enrolment guard, durable UNLOCK ACK, and Lock Task notification fallback.")
