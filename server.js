@@ -186,6 +186,13 @@ async function initDb() {
       used_at TEXT,
       claimed_android_id TEXT
     );
+    CREATE TABLE IF NOT EXISTS device_config_credentials (
+      device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+      password_salt TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS app_icon_hidden BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE device_recovery_codes ADD COLUMN IF NOT EXISTS claimed_android_id TEXT;
     CREATE INDEX IF NOT EXISTS device_recovery_codes_device_idx
       ON device_recovery_codes(device_id, used_at, expires_at);
@@ -429,6 +436,32 @@ app.post('/api/device/enrollment/complete', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+app.post('/api/device/config/verify', async (req, res, next) => {
+  try {
+    const { deviceId, deviceToken, password } = req.body || {};
+    if (!deviceId || !deviceToken || typeof password !== 'string' || !password) {
+      return res.status(400).json({ error: 'Credenciales incompletas.' });
+    }
+    const found = await pool.query(
+      `SELECT c.password_salt, c.password_hash
+       FROM device_config_credentials c
+       JOIN devices d ON d.id=c.device_id
+       WHERE d.id=$1 AND d.device_token=$2`,
+      [deviceId, deviceToken]
+    );
+    if (!found.rowCount) {
+      const authorized = await pool.query('SELECT id FROM devices WHERE id=$1 AND device_token=$2', [deviceId, deviceToken]);
+      if (!authorized.rowCount) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+      return res.status(409).json({ error: 'Este equipo aún no tiene contraseña administrativa individual configurada desde el panel.' });
+    }
+    const row = found.rows[0];
+    const candidate = crypto.scryptSync(password, row.password_salt, 64);
+    const expected = Buffer.from(row.password_hash, 'hex');
+    const valid = expected.length === candidate.length && crypto.timingSafeEqual(candidate, expected);
+    res.json({ valid });
+  } catch (e) { next(e); }
+});
+
 app.post('/api/device/commands/claim', async (req, res, next) => {
   try {
     const { deviceId, deviceToken, commandId } = req.body || {};
@@ -518,6 +551,11 @@ app.post('/api/device/commands/ack', async (req, res, next) => {
     } else if (ok && command.rows[0].action === 'PING') {
       // PING only proves FCM delivery + authenticated claim/ACK. It never changes device state.
       await audit('DEVICE_PING_ACKNOWLEDGED', 'device', deviceId, commandId);
+    } else if (ok && ['HIDE_APP','SHOW_APP'].includes(command.rows[0].action)) {
+      const hidden = command.rows[0].action === 'HIDE_APP';
+      await pool.query('UPDATE devices SET app_icon_hidden=$1, updated_at=$2 WHERE id=$3', [hidden, now(), deviceId]);
+      await audit(hidden ? 'DEVICE_APP_ICON_HIDDEN' : 'DEVICE_APP_ICON_SHOWN',
+        'device', deviceId, commandId + ' · ' + safeResult);
     } else if (!ok) {
       await audit('DEVICE_COMMAND_FAILED', 'device', deviceId, safeResult);
     }
@@ -618,6 +656,7 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
   try {
     const r = await pool.query(`
       SELECT d.*, (d.fcm_token IS NOT NULL AND d.fcm_token <> '') AS fcm_registered,
+      EXISTS(SELECT 1 FROM device_config_credentials cp WHERE cp.device_id=d.id) AS config_password_configured,
       enrollment.enrolled_at,
       c.name AS client_name, c.phone AS client_phone, c.id AS client_id,
       ct.id AS contract_id, ct.status AS contract_status,
@@ -720,6 +759,67 @@ app.put('/api/admin/devices/:id/imei', admin, async (req, res, next) => {
     }
     next(e);
   }
+});
+
+app.post('/api/admin/devices/:id/config-password', admin, async (req, res, next) => {
+  try {
+    const password = req.body?.password;
+    if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+      return res.status(400).json({ error: 'La contraseña debe tener entre 8 y 128 caracteres.' });
+    }
+    const exists = await pool.query('SELECT id FROM devices WHERE id=$1', [req.params.id]);
+    if (!exists.rowCount) return res.status(404).json({ error: 'Equipo no encontrado.' });
+    const salt = crypto.randomBytes(16);
+    const hash = crypto.scryptSync(password, salt, 64);
+    await pool.query(
+      `INSERT INTO device_config_credentials(device_id,password_salt,password_hash,updated_at)
+       VALUES($1,$2,$3,$4)
+       ON CONFLICT(device_id) DO UPDATE SET
+         password_salt=EXCLUDED.password_salt,
+         password_hash=EXCLUDED.password_hash,
+         updated_at=EXCLUDED.updated_at`,
+      [req.params.id, salt.toString('hex'), hash.toString('hex'), now()]
+    );
+    await audit('DEVICE_CONFIG_PASSWORD_SET', 'device', req.params.id, 'Contraseña administrativa individual configurada/actualizada');
+    res.json({ configured: true, message: 'Contraseña administrativa individual configurada.' });
+  } catch (e) { next(e); }
+});
+
+app.post('/api/admin/devices/:id/visibility', admin, async (req, res, next) => {
+  try {
+    const hidden = req.body?.hidden === true;
+    if (typeof req.body?.hidden !== 'boolean') return res.status(400).json({ error: 'Indica hidden como valor booleano.' });
+    if (!firebaseMessaging) return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado.' });
+    const found = await pool.query('SELECT id, fcm_token FROM devices WHERE id=$1', [req.params.id]);
+    const device = found.rows[0];
+    if (!device) return res.status(404).json({ error: 'Equipo no encontrado.' });
+    if (!device.fcm_token) return res.status(409).json({ error: 'El equipo aún no registra token FCM.' });
+    const action = hidden ? 'HIDE_APP' : 'SHOW_APP';
+    const pending = await pool.query(
+      `SELECT id FROM device_commands WHERE device_id=$1
+       AND action IN ('HIDE_APP','SHOW_APP') AND status IN ('SENT','PROCESSING') LIMIT 1`,
+      [device.id]
+    );
+    if (pending.rowCount) return res.status(409).json({ error: 'Ya existe una orden de visibilidad pendiente.' });
+    const commandId = id();
+    await pool.query(
+      'INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at) VALUES($1,$2,$3,\'SENT\',$4,$4)',
+      [commandId, device.id, action, now()]
+    );
+    try {
+      await firebaseMessaging.send({
+        token: device.fcm_token,
+        data: { commandId, deviceId: device.id, action },
+        android: { priority: 'high' }
+      });
+      await audit(hidden ? 'DEVICE_APP_HIDE_SENT' : 'DEVICE_APP_SHOW_SENT', 'device', device.id, commandId);
+      res.json({ queued: true, commandId, action, message: hidden ? 'Orden para ocultar el icono enviada; esperando confirmación del equipo.' : 'Orden para mostrar el icono enviada; esperando confirmación del equipo.' });
+    } catch (sendError) {
+      await pool.query("UPDATE device_commands SET status='FAILED',completed_at=$1,result=$2 WHERE id=$3",
+        [now(), String(sendError.message).slice(0,500), commandId]);
+      return res.status(502).json({ error: 'No se pudo enviar la orden de visibilidad.' });
+    }
+  } catch (e) { next(e); }
 });
 
 app.post('/api/admin/devices/:id/lock', admin, async (req, res, next) => {
