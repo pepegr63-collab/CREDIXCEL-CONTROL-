@@ -209,6 +209,28 @@ const audit = (action, entity, entityId, details = '') =>
     [id(), action, entity, entityId, details, now()]
   );
 
+async function expireStaleVisibilityCommands(deviceId = null) {
+  const timestamp = now();
+  const params = [timestamp];
+  const deviceFilter = deviceId ? ' AND device_id=$2' : '';
+  if (deviceId) params.push(deviceId);
+  const expired = await pool.query(
+    `UPDATE device_commands
+     SET status='FAILED', completed_at=$1,
+         result='ACK_TIMEOUT_AFTER_5_MINUTES: no final device confirmation; retry is safe'
+     WHERE action IN ('HIDE_APP','SHOW_APP')
+       AND status IN ('SENT','PROCESSING')
+       AND COALESCE(claimed_at, sent_at, created_at)::timestamptz
+           <= $1::timestamptz - INTERVAL '5 minutes'${deviceFilter}
+     RETURNING id, device_id, action`,
+    params
+  );
+  await Promise.all(expired.rows.map(row =>
+    audit('DEVICE_VISIBILITY_COMMAND_TIMEOUT', 'device', row.device_id, row.id + ':' + row.action)
+  ));
+  return expired.rowCount;
+}
+
 function admin(req, res, next) {
   const h = req.headers.authorization || '';
   try {
@@ -286,6 +308,7 @@ app.post('/api/admin/devices/:id/visibility', admin, async (req, res, next) => {
       return res.status(409).json({ error: 'Se requiere enrolamiento confirmado y token FCM registrado.' });
     }
     const action = visible ? 'SHOW_APP' : 'HIDE_APP';
+    await expireStaleVisibilityCommands(device.id);
     const pending = await pool.query(
       "SELECT id FROM device_commands WHERE device_id=$1 AND action IN ('HIDE_APP','SHOW_APP') AND status IN ('SENT','PROCESSING') LIMIT 1",
       [device.id]
@@ -722,6 +745,7 @@ app.get('/api/admin/dashboard', admin, async (req, res, next) => {
 
 app.get('/api/admin/devices', admin, async (req, res, next) => {
   try {
+    await expireStaleVisibilityCommands();
     const r = await pool.query(`
       SELECT d.*, (d.fcm_token IS NOT NULL AND d.fcm_token <> '') AS fcm_registered,
       enrollment.enrolled_at,
