@@ -330,6 +330,8 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       d.enrollment_code, d.imei_1, d.imei_2, d.contract_status, d.unlock_ready,
       d.enrollment_complete, d.device_owner_confirmed,
       d.pending_command_id, d.pending_command_action, d.pending_command_status,
+      d.visibility_command_id, d.visibility_command_action, d.visibility_command_status,
+      d.visibility_command_result, d.visibility_command_completed_at,
       d.launcher_hidden, d.config_password_configured
     ])]);
     if (renderKey === lastDevicesRenderKey) {
@@ -434,10 +436,25 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       visibilityNote.textContent = d.launcher_hidden
         ? 'El icono de CREDIXCEL está oculto; la aplicación y sus servicios siguen activos.'
         : 'El icono de CREDIXCEL está visible en el equipo.';
+      const visibilityOrder = document.createElement('p');
+      const visibilityStatusLabels = {
+        SENT: 'ENVIADA · esperando que el equipo la reclame',
+        PROCESSING: 'EN PROCESO · esperando confirmación final',
+        EXECUTED: 'CONFIRMADA · el equipo informó que ejecutó la orden',
+        FAILED: 'FALLIDA · ' + (d.visibility_command_result || 'sin detalle')
+      };
+      const visibilityActionLabel = d.visibility_command_action === 'HIDE_APP'
+        ? 'Ocultar icono'
+        : d.visibility_command_action === 'SHOW_APP' ? 'Mostrar icono' : '';
+      visibilityOrder.textContent = visibilityActionLabel && d.visibility_command_status
+        ? 'Última orden: ' + visibilityActionLabel + ' · ' +
+          (visibilityStatusLabels[d.visibility_command_status] || d.visibility_command_status)
+        : 'Última orden de visibilidad: ninguna.';
+      const visibilityPending = ['SENT', 'PROCESSING'].includes(d.visibility_command_status);
 
       const hideAppButton = document.createElement('button');
       hideAppButton.textContent = 'Ocultar APK en equipo enrolado';
-      hideAppButton.disabled = !d.enrollment_complete || !d.fcm_registered || Boolean(pendingAction);
+      hideAppButton.disabled = !d.enrollment_complete || !d.fcm_registered || d.launcher_hidden || Boolean(pendingAction) || visibilityPending;
       hideAppButton.onclick = async () => {
         if (!confirm('Ocultar únicamente el icono de CREDIXCEL en este equipo? La aplicación seguirá activa para recibir bloqueos y liberaciones.')) return;
         hideAppButton.disabled = true;
@@ -452,7 +469,7 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
 
       const showAppButton = document.createElement('button');
       showAppButton.textContent = 'Mostrar APK en equipo enrolado';
-      showAppButton.disabled = !d.enrollment_complete || !d.fcm_registered || !d.launcher_hidden || Boolean(pendingAction);
+      showAppButton.disabled = !d.enrollment_complete || !d.fcm_registered || !d.launcher_hidden || Boolean(pendingAction) || visibilityPending;
       showAppButton.onclick = async () => {
         if (!confirm('Restaurar el icono de CREDIXCEL en este equipo?')) return;
         showAppButton.disabled = true;
@@ -621,6 +638,7 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
         pingButton,
         visibilityTitle,
         visibilityNote,
+        visibilityOrder,
         hideAppButton,
         showAppButton,
         passwordTitle,
