@@ -20,6 +20,7 @@ on:
       - fix/1.4.1-locktask-home-decoupling
       - feature/global-lock-screen-message-android
       - feature/1.4.8-config-guard-panel
+      - feature/1.4.9-launcher-alias-ack-retry
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -379,10 +380,10 @@ jobs:
           text = gradle.read_text()
           if "versionCode = 42" not in text or 'versionName = "1.4.1"' not in text:
               raise SystemExit("No se encontró la versión base 1.4.1 / code 42")
-          text = text.replace("versionCode = 42", "versionCode = 47", 1)
-          text = text.replace('versionName = "1.4.1"', 'versionName = "1.4.8"', 1)
+          text = text.replace("versionCode = 42", "versionCode = 48", 1)
+          text = text.replace('versionName = "1.4.1"', 'versionName = "1.4.9"', 1)
           gradle.write_text(text)
-          print("PASS: versionName=1.4.8, versionCode=47")
+          print("PASS: versionName=1.4.9, versionCode=48")
           PY
 
       - name: Confirm server-side Android enrollment completion
@@ -443,7 +444,7 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='47' versionName='1\\.4\\.8'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='48' versionName='1\\.4\\.9'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK artifact
