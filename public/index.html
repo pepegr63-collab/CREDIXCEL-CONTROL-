@@ -347,6 +347,8 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       d.enrollment_code, d.imei_1, d.imei_2, d.contract_status, d.unlock_ready,
       d.enrollment_complete, d.device_owner_confirmed, d.config_password_configured,
       d.app_icon_hidden,
+      d.visibility_command_id, d.visibility_command_action, d.visibility_command_status,
+      d.visibility_command_result, d.visibility_command_completed_at,
       d.pending_command_id, d.pending_command_action, d.pending_command_status
     ])]);
     if (renderKey === lastDevicesRenderKey) {
@@ -484,16 +486,30 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       const visibilityTitle = document.createElement('h4');
       visibilityTitle.textContent = 'Visibilidad de la aplicación';
       const visibilityStatus = document.createElement('p');
-      visibilityStatus.textContent = d.app_icon_hidden
-        ? 'Icono de CREDIXCEL oculto (servicio y administración siguen activos).'
-        : 'Icono de CREDIXCEL visible.';
+      const visibilityPending = ['SENT', 'PROCESSING'].includes(d.visibility_command_status);
+      const visibilityStateLabel = visibilityPending
+        ? (d.visibility_command_status === 'SENT' ? 'ORDEN ENVIADA; ESPERANDO EQUIPO' : 'EQUIPO PROCESANDO ORDEN')
+        : d.visibility_command_status === 'EXECUTED'
+          ? 'ÚLTIMA ORDEN CONFIRMADA'
+          : d.visibility_command_status === 'FAILED'
+            ? 'ÚLTIMA ORDEN FALLIDA'
+            : 'SIN ÓRDENES';
+      const visibilityResult = d.visibility_command_result
+        ? ' · Resultado: ' + String(d.visibility_command_result).slice(0, 180)
+        : '';
+      visibilityStatus.textContent = (d.app_icon_hidden
+        ? 'Estado confirmado: icono oculto.'
+        : 'Estado confirmado: icono visible.') +
+        ' · ' + visibilityStateLabel +
+        (d.visibility_command_action ? ' (' + d.visibility_command_action + ')' : '') +
+        visibilityResult;
       const hideAppButton = document.createElement('button');
-      hideAppButton.textContent = 'Ocultar icono de CREDIXCEL';
-      hideAppButton.disabled = !d.fcm_registered || d.app_icon_hidden === true;
+      hideAppButton.textContent = 'Ocultar APK en equipo enrolado';
+      hideAppButton.disabled = !d.fcm_registered || d.app_icon_hidden === true || visibilityPending;
       hideAppButton.onclick = () => sendVisibilityCommand(d, true, hideAppButton);
       const showAppButton = document.createElement('button');
-      showAppButton.textContent = 'Mostrar icono de CREDIXCEL';
-      showAppButton.disabled = !d.fcm_registered || d.app_icon_hidden !== true;
+      showAppButton.textContent = 'Mostrar APK en equipo enrolado';
+      showAppButton.disabled = !d.fcm_registered || d.app_icon_hidden !== true || visibilityPending;
       showAppButton.onclick = () => sendVisibilityCommand(d, false, showAppButton);
 
       const imeiTitle = document.createElement('h4');
