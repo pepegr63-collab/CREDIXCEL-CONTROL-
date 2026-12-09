@@ -1,4 +1,4 @@
-name: CREDIXCEL 1.4.11 authenticated UNLOCK recovery test build
+name: CREDIXCEL 1.4.12 authenticated UNLOCK notification recovery test build
 
 on:
   workflow_dispatch:
@@ -23,6 +23,7 @@ on:
       - feature/1.4.9-launcher-alias-ack-retry
       - feature/1.4.10-visibility-recovery-enrollment-guard
       - feature/1.4.11-unlock-delivery-recovery
+      - feature/1.4.12-unlock-notification-recovery
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -383,10 +384,10 @@ jobs:
           text = gradle.read_text()
           if "versionCode = 42" not in text or 'versionName = "1.4.1"' not in text:
               raise SystemExit("No se encontró la versión base 1.4.1 / code 42")
-          text = text.replace("versionCode = 42", "versionCode = 50", 1)
-          text = text.replace('versionName = "1.4.1"', 'versionName = "1.4.11"', 1)
+          text = text.replace("versionCode = 42", "versionCode = 51", 1)
+          text = text.replace('versionName = "1.4.1"', 'versionName = "1.4.12"', 1)
           gradle.write_text(text)
-          print("PASS: versionName=1.4.11, versionCode=50")
+          print("PASS: versionName=1.4.12, versionCode=51")
           PY
 
       - name: Confirm server-side Android enrollment completion
@@ -422,6 +423,7 @@ jobs:
           api = (base / "java/com/credixcel/control/network/Api.kt").read_text()
           prefs = (base / "java/com/credixcel/control/data/Prefs.kt").read_text()
           service = (base / "java/com/credixcel/control/messaging/CredixcelMessagingService.kt").read_text()
+          device_actions = (base / "java/com/credixcel/control/device/DeviceActions.kt").read_text()
           backend = Path("server.js").read_text()
           manifest = ET.parse(base / "AndroidManifest.xml").getroot()
           android = "{http://schemas.android.com/apk/res/android}"
@@ -439,6 +441,9 @@ jobs:
           assert "pendingIntentCreatorBackgroundActivityStartMode" in service
           assert "pendingIntentBackgroundActivityStartMode" in service
           assert "pending.send(this, 0, null, null, null, null, sendOptions.toBundle())" in service
+          assert "LOCK_TASK_FEATURE_NOTIFICATIONS" in device_actions
+          assert "QUICK_SETTINGS remain disabled" in device_actions
+          assert "setLockTaskFeatures(admin(context), 0)" not in device_actions
           assert "delay(1000)" in main, "Enrollment sync must debounce server URL edits"
           create_commands = backend.index("CREATE TABLE IF NOT EXISTS device_commands")
           alter_claimed_at = backend.index("ALTER TABLE device_commands ADD COLUMN IF NOT EXISTS claimed_at")
@@ -457,7 +462,7 @@ jobs:
               for f in aliases[".LauncherAlias"].findall("intent-filter")
           )
           assert not main_launcher and alias_launcher
-          print("PASS: enrollment guard, safe DB migration, BAL opt-in, durable UNLOCK result, and ACK retry")
+          print("PASS: enrollment guard, BAL opt-in, durable UNLOCK ACK, notification shade fallback, and ACK retry")
           PY
           node --check server.js
       - name: Export generated Android source for lock-task review
@@ -508,14 +513,14 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='50' versionName='1\\.4\\.11'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='51' versionName='1\\.4\\.12'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.11
+          name: CREDIXCEL-Control-1.4.12
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
-# Isolated 1.4.11 candidate; never deploy or install as part of this workflow.
+# Isolated 1.4.12 candidate; never deploy or install as part of this workflow.
