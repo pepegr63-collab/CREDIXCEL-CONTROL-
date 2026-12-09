@@ -71,6 +71,98 @@ if "setComponentEnabledSetting" not in service:
 ''',1)
 service_file.write_text(service)
 
+# Keep MainActivity enabled and toggle only a dedicated LAUNCHER alias.
+# The existing ManagedHomeAlias (HOME) is deliberately left unchanged.
+import xml.etree.ElementTree as ET
+manifest_file=root/"android/app/src/main/AndroidManifest.xml"
+ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+tree=ET.parse(manifest_file)
+manifest_root=tree.getroot()
+app=manifest_root.find("application")
+if app is None: raise SystemExit("No se encontró application en AndroidManifest.xml")
+android_ns="{http://schemas.android.com/apk/res/android}"
+main_activity=None
+for node in app.findall("activity"):
+    if node.get(android_ns+"name")==".MainActivity":
+        main_activity=node
+        break
+if main_activity is None: raise SystemExit("No se encontró MainActivity en AndroidManifest.xml")
+for intent in list(main_activity.findall("intent-filter")):
+    categories=[x.get(android_ns+"name") for x in intent.findall("category")]
+    if "android.intent.category.LAUNCHER" in categories:
+        main_activity.remove(intent)
+launcher=next((x for x in app.findall("activity-alias") if x.get(android_ns+"name")==".LauncherAlias"),None)
+if launcher is None:
+    launcher=ET.SubElement(app,"activity-alias",{
+        android_ns+"name":".LauncherAlias",
+        android_ns+"targetActivity":".MainActivity",
+        android_ns+"enabled":"true",
+        android_ns+"exported":"true"
+    })
+if not any("android.intent.category.LAUNCHER" in [c.get(android_ns+"name") for c in f.findall("category")] for f in launcher.findall("intent-filter")):
+    intent=ET.SubElement(launcher,"intent-filter")
+    ET.SubElement(intent,"action",{android_ns+"name":"android.intent.action.MAIN"})
+    ET.SubElement(intent,"category",{android_ns+"name":"android.intent.category.LAUNCHER"})
+tree.write(manifest_file,encoding="utf-8",xml_declaration=True)
+
+# Toggle only LauncherAlias. Never disable MainActivity or ManagedHomeAlias.
+old_visibility='''                        val component = ComponentName(this@CredixcelMessagingService, MainActivity::class.java)
+                        val success = runCatching {
+                            packageManager.setComponentEnabledSetting(
+                                component,
+                                if (hide) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                                else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                                android.content.pm.PackageManager.DONT_KILL_APP
+                            )
+                            prefs.launcherHidden = hide
+                            true
+                        }.getOrDefault(false)'''
+new_visibility='''                        val activityComponent = ComponentName(this@CredixcelMessagingService, MainActivity::class.java)
+                        val launcherAlias = ComponentName(packageName, "$packageName.LauncherAlias")
+                        val success = runCatching {
+                            packageManager.setComponentEnabledSetting(
+                                activityComponent,
+                                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                                android.content.pm.PackageManager.DONT_KILL_APP
+                            )
+                            packageManager.setComponentEnabledSetting(
+                                launcherAlias,
+                                if (hide) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                                else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                                android.content.pm.PackageManager.DONT_KILL_APP
+                            )
+                            prefs.launcherHidden = hide
+                            true
+                        }.getOrDefault(false)'''
+if old_visibility not in service:
+    raise SystemExit("No se encontró bloque de visibilidad esperado para reemplazar")
+service=service.replace(old_visibility,new_visibility,1)
+service=service.replace('serviceApi.acknowledgeCommand(', 'acknowledgeWithRetry(serviceApi, ')
+if "private suspend fun acknowledgeWithRetry(" not in service:
+    helper='''    /** Retry final ACKs; the server treats identical final ACKs idempotently. */
+    private suspend fun acknowledgeWithRetry(
+        serviceApi: CredixcelApi,
+        request: CommandAckRequest
+    ) {
+        var lastError: Exception? = null
+        repeat(3) { attempt ->
+            try {
+                serviceApi.acknowledgeCommand(request)
+                return
+            } catch (error: Exception) {
+                lastError = error
+                if (attempt < 2) kotlinx.coroutines.delay(1_000L shl attempt)
+            }
+        }
+        throw lastError ?: IllegalStateException("No se pudo confirmar la orden")
+    }
+
+'''
+    anchor='    private fun launchCommandActivity(action: String, prefs: Prefs): Boolean {'
+    if anchor not in service: raise SystemExit("No se encontró ancla para helper ACK")
+    service=service.replace(anchor,helper+anchor,1)
+service_file.write_text(service)
+
 main_file=base/"MainActivity.kt"; main=main_file.read_text()
 if "var configUnlocked by remember" not in main:
     anchor='''        var showAdminDialog by remember { mutableStateOf(false) }
