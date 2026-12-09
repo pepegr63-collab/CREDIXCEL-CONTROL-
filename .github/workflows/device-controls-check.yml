@@ -8,6 +8,8 @@ on:
       - 'server.js'
       - 'public/index.html'
       - '.github/workflows/device-controls-check.yml'
+      - 'patches/credixcel-1.4.8-visibility-ack.patch'
+      - 'docs/ANDROID_VISIBILITY_ACK_PATCH.md'
   workflow_dispatch:
 
 permissions:
@@ -36,3 +38,20 @@ jobs:
           Path('/tmp/credixcel-panel-check.js').write_text('\n'.join(scripts))
           PY
           node --check /tmp/credixcel-panel-check.js
+      - name: Validate Android visibility and ACK patch contract
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          patch = Path('patches/credixcel-1.4.8-visibility-ack.patch').read_text()
+          required = [
+              '.LauncherAlias',
+              'ManagedHomeAlias is never touched',
+              'acknowledgeWithRetry',
+              'LAUNCHER_ALIAS_HIDDEN_ACTIVITY_HOME_AND_FCM_REMAIN_ENABLED',
+              'delay(1_000L shl attempt)',
+          ]
+          missing = [item for item in required if item not in patch]
+          if missing:
+              raise SystemExit('Faltan elementos del parche Android: ' + ', '.join(missing))
+          print('Parche Android: contrato de alias independiente y ACK reintentable presente.')
+          PY
