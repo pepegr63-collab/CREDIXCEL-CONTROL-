@@ -76,6 +76,94 @@ replace_once(
 main = base / "MainActivity.kt"
 text = main.read_text(encoding="utf-8")
 
+if "import androidx.compose.runtime.LaunchedEffect" not in text:
+    text = text.replace(
+        "import androidx.compose.runtime.Composable\n",
+        "import androidx.compose.runtime.Composable\nimport androidx.compose.runtime.LaunchedEffect\n",
+        1
+    )
+if "import kotlinx.coroutines.delay" not in text:
+    text = text.replace(
+        "import androidx.compose.runtime.LaunchedEffect\n",
+        "import androidx.compose.runtime.LaunchedEffect\nimport kotlinx.coroutines.delay\n",
+        1
+    )
+anchor = """        var hasCredentials by remember {
+            mutableStateOf(!prefs.deviceId.isNullOrBlank() && !prefs.token.isNullOrBlank())
+        }
+"""
+if text.count(anchor) != 1:
+    raise SystemExit("No se encontró el estado hasCredentials esperado")
+text = text.replace(anchor, anchor + """        var enrollmentComplete by remember { mutableStateOf(prefs.enrollmentComplete) }
+""", 1)
+
+# Existing installations without the local marker are checked against the authenticated server.
+anchor = """        val isOwner = DeviceActions.isDeviceOwner(this@MainActivity)
+
+        MaterialTheme {
+"""
+if text.count(anchor) != 1:
+    raise SystemExit("No se encontró el punto de inicio de Compose")
+text = text.replace(anchor, """        val isOwner = DeviceActions.isDeviceOwner(this@MainActivity)
+
+        LaunchedEffect(hasCredentials, server) {
+            if (hasCredentials) {
+                // Debounce URL edits: a changed server value cancels this effect and restarts the delay.
+                delay(1000)
+                val storedId = prefs.deviceId
+                val storedToken = prefs.token
+                if (!storedId.isNullOrBlank() && !storedToken.isNullOrBlank()) {
+                    try {
+                        val remoteState = buildApi(server).sync(
+                            mapOf("deviceId" to storedId, "deviceToken" to storedToken)
+                        )
+                        enrollmentComplete = remoteState.enrollmentComplete
+                        prefs.enrollmentComplete = remoteState.enrollmentComplete
+                    } catch (_: Exception) {
+                        // Do not manufacture a completion state when the server cannot confirm it.
+                        enrollmentComplete = prefs.enrollmentComplete
+                    }
+                }
+            }
+        }
+
+        val configProtected = hasCredentials && enrollmentComplete
+
+        MaterialTheme {
+""", 1)
+
+text = text.replace("enabled = !hasCredentials || configUnlocked", "enabled = !configProtected || configUnlocked")
+text = text.replace("if (hasCredentials && !configUnlocked) {", "if (configProtected && !configUnlocked) {", 1)
+text = text.replace("                    if (hasCredentials) {\n                        OutlinedButton(", "                    if (configProtected) {\n                        OutlinedButton(", 1)
+text = text.replace(
+    "enabled = !busy && code.isNotBlank() && (!hasCredentials || configUnlocked),",
+    "enabled = !busy && code.isNotBlank() && (!configProtected || configUnlocked),",
+    1
+)
+text = text.replace(
+    "enabled = hasCredentials && !busy && configUnlocked,",
+    "enabled = hasCredentials && !busy && (!configProtected || configUnlocked),",
+    1
+)
+
+# A successful server-side completion is the only path that enables the guard.
+text = text.replace(
+    "                                    info = confirmServerEnrollment(prefs, server)\n",
+    "                                    info = confirmServerEnrollment(prefs, server)\n                                    enrollmentComplete = prefs.enrollmentComplete\n",
+    1
+)
+text = text.replace(
+    "                                    confirmServerEnrollment(prefs, server)\n                                    val state = buildApi(server).sync(",
+    "                                    confirmServerEnrollment(prefs, server)\n                                    enrollmentComplete = prefs.enrollmentComplete\n                                    val state = buildApi(server).sync(",
+    1
+)
+text = text.replace(
+    "                                    val device = state.status.trim().uppercase()\n",
+    "                                    enrollmentComplete = state.enrollmentComplete\n                                    prefs.enrollmentComplete = state.enrollmentComplete\n                                    val device = state.status.trim().uppercase()\n",
+    1
+)
+main.write_text(text, encoding="utf-8")
+
 replace_once(
     main,
     """    private fun processPendingCommand() {
@@ -175,94 +263,6 @@ replace_once(
 """,
     "MainActivity durable UNLOCK ACK retry"
 )
-
-if "import androidx.compose.runtime.LaunchedEffect" not in text:
-    text = text.replace(
-        "import androidx.compose.runtime.Composable\n",
-        "import androidx.compose.runtime.Composable\nimport androidx.compose.runtime.LaunchedEffect\n",
-        1
-    )
-if "import kotlinx.coroutines.delay" not in text:
-    text = text.replace(
-        "import androidx.compose.runtime.LaunchedEffect\n",
-        "import androidx.compose.runtime.LaunchedEffect\nimport kotlinx.coroutines.delay\n",
-        1
-    )
-anchor = """        var hasCredentials by remember {
-            mutableStateOf(!prefs.deviceId.isNullOrBlank() && !prefs.token.isNullOrBlank())
-        }
-"""
-if text.count(anchor) != 1:
-    raise SystemExit("No se encontró el estado hasCredentials esperado")
-text = text.replace(anchor, anchor + """        var enrollmentComplete by remember { mutableStateOf(prefs.enrollmentComplete) }
-""", 1)
-
-# Existing installations without the local marker are checked against the authenticated server.
-anchor = """        val isOwner = DeviceActions.isDeviceOwner(this@MainActivity)
-
-        MaterialTheme {
-"""
-if text.count(anchor) != 1:
-    raise SystemExit("No se encontró el punto de inicio de Compose")
-text = text.replace(anchor, """        val isOwner = DeviceActions.isDeviceOwner(this@MainActivity)
-
-        LaunchedEffect(hasCredentials, server) {
-            if (hasCredentials) {
-                // Debounce URL edits: a changed server value cancels this effect and restarts the delay.
-                delay(1000)
-                val storedId = prefs.deviceId
-                val storedToken = prefs.token
-                if (!storedId.isNullOrBlank() && !storedToken.isNullOrBlank()) {
-                    try {
-                        val remoteState = buildApi(server).sync(
-                            mapOf("deviceId" to storedId, "deviceToken" to storedToken)
-                        )
-                        enrollmentComplete = remoteState.enrollmentComplete
-                        prefs.enrollmentComplete = remoteState.enrollmentComplete
-                    } catch (_: Exception) {
-                        // Do not manufacture a completion state when the server cannot confirm it.
-                        enrollmentComplete = prefs.enrollmentComplete
-                    }
-                }
-            }
-        }
-
-        val configProtected = hasCredentials && enrollmentComplete
-
-        MaterialTheme {
-""", 1)
-
-text = text.replace("enabled = !hasCredentials || configUnlocked", "enabled = !configProtected || configUnlocked")
-text = text.replace("if (hasCredentials && !configUnlocked) {", "if (configProtected && !configUnlocked) {", 1)
-text = text.replace("                    if (hasCredentials) {\n                        OutlinedButton(", "                    if (configProtected) {\n                        OutlinedButton(", 1)
-text = text.replace(
-    "enabled = !busy && code.isNotBlank() && (!hasCredentials || configUnlocked),",
-    "enabled = !busy && code.isNotBlank() && (!configProtected || configUnlocked),",
-    1
-)
-text = text.replace(
-    "enabled = hasCredentials && !busy && configUnlocked,",
-    "enabled = hasCredentials && !busy && (!configProtected || configUnlocked),",
-    1
-)
-
-# A successful server-side completion is the only path that enables the guard.
-text = text.replace(
-    "                                    info = confirmServerEnrollment(prefs, server)\n",
-    "                                    info = confirmServerEnrollment(prefs, server)\n                                    enrollmentComplete = prefs.enrollmentComplete\n",
-    1
-)
-text = text.replace(
-    "                                    confirmServerEnrollment(prefs, server)\n                                    val state = buildApi(server).sync(",
-    "                                    confirmServerEnrollment(prefs, server)\n                                    enrollmentComplete = prefs.enrollmentComplete\n                                    val state = buildApi(server).sync(",
-    1
-)
-text = text.replace(
-    "                                    val device = state.status.trim().uppercase()\n",
-    "                                    enrollmentComplete = state.enrollmentComplete\n                                    prefs.enrollmentComplete = state.enrollmentComplete\n                                    val device = state.status.trim().uppercase()\n",
-    1
-)
-main.write_text(text, encoding="utf-8")
 
 service = base / "messaging/CredixcelMessagingService.kt"
 replace_once(
