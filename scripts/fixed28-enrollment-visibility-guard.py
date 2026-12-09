@@ -47,6 +47,12 @@ if "import androidx.compose.runtime.LaunchedEffect" not in text:
         "import androidx.compose.runtime.Composable\nimport androidx.compose.runtime.LaunchedEffect\n",
         1
     )
+if "import kotlinx.coroutines.delay" not in text:
+    text = text.replace(
+        "import androidx.compose.runtime.LaunchedEffect\n",
+        "import androidx.compose.runtime.LaunchedEffect\nimport kotlinx.coroutines.delay\n",
+        1
+    )
 anchor = """        var hasCredentials by remember {
             mutableStateOf(!prefs.deviceId.isNullOrBlank() && !prefs.token.isNullOrBlank())
         }
@@ -67,6 +73,8 @@ text = text.replace(anchor, """        val isOwner = DeviceActions.isDeviceOwner
 
         LaunchedEffect(hasCredentials, server) {
             if (hasCredentials) {
+                // Debounce URL edits: a changed server value cancels this effect and restarts the delay.
+                delay(1000)
                 val storedId = prefs.deviceId
                 val storedToken = prefs.token
                 if (!storedId.isNullOrBlank() && !storedToken.isNullOrBlank()) {
