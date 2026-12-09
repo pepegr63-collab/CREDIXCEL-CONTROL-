@@ -302,6 +302,23 @@ function startDevicesAutoRefresh() {
   }, 3000);
 }
 
+async function sendVisibilityCommand(device, hidden, button) {
+  const actionLabel = hidden ? 'ocultar' : 'mostrar';
+  if (!confirm('¿Enviar orden para ' + actionLabel + ' el icono de CREDIXCEL en ' + (device.device_name || device.id) + '? La aplicación y sus servicios administrativos seguirán activos.')) return;
+  button.disabled = true;
+  try {
+    const result = await api('/api/admin/devices/' + encodeURIComponent(device.id) + '/visibility', {
+      method: 'POST',
+      body: JSON.stringify({ hidden })
+    });
+    alert(result.message + '\\nID de orden: ' + result.commandId);
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    await loadDevices({ silent: true, refreshContractOptions: false });
+  }
+}
+
 async function loadDevices({ silent = false, refreshContractOptions = true } = {}) {
   if (devicesRefreshInFlight) return;
   devicesRefreshInFlight = true;
@@ -328,7 +345,8 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
     const renderKey = JSON.stringify([searchTerm, devicesPageIndex, list.map(d => [
       d.id, d.enrolled_at, d.device_name, d.status, d.fcm_registered, d.client_name, d.client_phone, d.client_id,
       d.enrollment_code, d.imei_1, d.imei_2, d.contract_status, d.unlock_ready,
-      d.enrollment_complete, d.device_owner_confirmed,
+      d.enrollment_complete, d.device_owner_confirmed, d.config_password_configured,
+      d.app_icon_hidden,
       d.pending_command_id, d.pending_command_action, d.pending_command_status
     ])]);
     if (renderKey === lastDevicesRenderKey) {
@@ -425,6 +443,58 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
           pingButton.disabled = false;
         }
       };
+
+      const configTitle = document.createElement('h4');
+      configTitle.textContent = 'Protección de configuración';
+      const configStatus = document.createElement('p');
+      configStatus.textContent = d.config_password_configured
+        ? 'Contraseña administrativa individual configurada.'
+        : 'No hay contraseña administrativa individual configurada.';
+      const configPassword = document.createElement('input');
+      configPassword.type = 'password';
+      configPassword.autocomplete = 'new-password';
+      configPassword.minLength = 8;
+      configPassword.maxLength = 128;
+      configPassword.placeholder = 'Nueva contraseña (mínimo 8 caracteres)';
+      const saveConfigPassword = document.createElement('button');
+      saveConfigPassword.textContent = d.config_password_configured
+        ? 'Cambiar contraseña de configuración'
+        : 'Configurar contraseña administrativa';
+      saveConfigPassword.onclick = async () => {
+        if (configPassword.value.length < 8) {
+          alert('La contraseña debe tener al menos 8 caracteres.');
+          return;
+        }
+        if (!confirm('¿Guardar esta contraseña individual para ' + (d.device_name || d.id) + '? No se mostrará nuevamente.')) return;
+        saveConfigPassword.disabled = true;
+        try {
+          const result = await api('/api/admin/devices/' + encodeURIComponent(d.id) + '/config-password', {
+            method: 'POST', body: JSON.stringify({ password: configPassword.value })
+          });
+          configPassword.value = '';
+          alert(result.message);
+          await loadDevices();
+        } catch (e) {
+          alert(e.message);
+        } finally {
+          saveConfigPassword.disabled = false;
+        }
+      };
+
+      const visibilityTitle = document.createElement('h4');
+      visibilityTitle.textContent = 'Visibilidad de la aplicación';
+      const visibilityStatus = document.createElement('p');
+      visibilityStatus.textContent = d.app_icon_hidden
+        ? 'Icono de CREDIXCEL oculto (servicio y administración siguen activos).'
+        : 'Icono de CREDIXCEL visible.';
+      const hideAppButton = document.createElement('button');
+      hideAppButton.textContent = 'Ocultar icono de CREDIXCEL';
+      hideAppButton.disabled = !d.fcm_registered || d.app_icon_hidden === true;
+      hideAppButton.onclick = () => sendVisibilityCommand(d, true, hideAppButton);
+      const showAppButton = document.createElement('button');
+      showAppButton.textContent = 'Mostrar icono de CREDIXCEL';
+      showAppButton.disabled = !d.fcm_registered || d.app_icon_hidden !== true;
+      showAppButton.onclick = () => sendVisibilityCommand(d, false, showAppButton);
 
       const imeiTitle = document.createElement('h4');
       imeiTitle.textContent = 'Identificadores IMEI';
@@ -542,6 +612,14 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
         info,
         recoveryButton,
         pingButton,
+        visibilityTitle,
+        visibilityStatus,
+        hideAppButton,
+        showAppButton,
+        configTitle,
+        configStatus,
+        configPassword,
+        saveConfigPassword,
         actionsTitle,
         lockButton,
         lockStatusNote,
