@@ -107,6 +107,39 @@ object FcmTokenRegistrar {
         Thread { postToken(context.applicationContext, prefs, token) }.start()
     }
 
+    private fun confirmEnrollment(context: Context, prefs: Prefs) {
+        val deviceId = prefs.deviceId ?: return
+        val deviceToken = prefs.token ?: return
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+        val receiver = android.content.ComponentName(context, com.credixcel.control.device.CredixcelDeviceAdminReceiver::class.java)
+        val owner = dpm.isDeviceOwnerApp(context.packageName)
+        val admin = dpm.isAdminActive(receiver)
+        if (!owner || !admin) return
+        var confirmation: HttpURLConnection? = null
+        try {
+            val base = prefs.serverUrl.trimEnd('/')
+            confirmation = (URL("$base/api/device/enrollment/complete").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 15000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val body = JSONObject()
+                .put("deviceId", deviceId)
+                .put("deviceToken", deviceToken)
+                .put("deviceOwner", true)
+                .put("adminActive", true)
+                .toString()
+            confirmation.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            confirmation.responseCode
+        } catch (_: Exception) {
+            // Retry the confirmation on the next successful FCM token registration.
+        } finally {
+            confirmation?.disconnect()
+        }
+    }
+
     private fun postToken(context: Context, prefs: Prefs, fcmToken: String) {
         val deviceId = prefs.deviceId ?: return
         val deviceToken = prefs.token ?: return
@@ -127,7 +160,10 @@ object FcmTokenRegistrar {
                 .put("fcmToken", fcmToken)
                 .toString()
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            connection.responseCode
+            val code = connection.responseCode
+            if (code in 200..299) {
+                confirmEnrollment(context, prefs)
+            }
         } catch (_: Exception) {
             // Token registration is retried the next time the app starts.
         } finally {
