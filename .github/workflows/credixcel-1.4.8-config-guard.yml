@@ -47,6 +47,7 @@ on:
       - 'scripts/fixed29-enrollment-diagnostics.py'
       - 'scripts/fixed30-home-boot-diagnostics.py'
       - 'scripts/fixed31-authenticated-boot-gate.py'
+      - 'scripts/fixed32-local-first-boot-lock.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
@@ -427,6 +428,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/fixed31-authenticated-boot-gate.py "$PROJECT_DIR"
+      
+      - name: Restore local lock immediately before network sync (1.4.9-r5)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed32-local-first-boot-lock.py "$PROJECT_DIR"
 
       - name: Export generated Android source for lock-task review
         if: success()
