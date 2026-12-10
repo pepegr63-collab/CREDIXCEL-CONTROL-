@@ -2,7 +2,7 @@ import json
 import os
 from pathlib import Path
 
-project = Path("buildsrc/CREDIXCEL-Control")
+project = Path(os.environ.get("CREDIXCEL_PROJECT_DIR", "buildsrc/CREDIXCEL-Control"))
 secret = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
 if not secret:
     raise SystemExit("Falta el secreto GOOGLE_SERVICES_JSON en GitHub Actions.")
