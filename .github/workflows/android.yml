@@ -6,7 +6,7 @@ on:
     paths:
       - ".github/workflows/android.yml"
       - "scripts/prepare_android_fcm.py"
-      - "CREDIXCEL-Control-fixed7-sin-bloqueos.zip"
+      - "CREDIXCEL-Control-fixed11-fcm-patch.zip"
 
 jobs:
   build:
@@ -38,8 +38,16 @@ jobs:
           gradle-version: "8.9"
 
       - name: Extraer proyecto Android
+        shell: bash
         run: |
+          set -euo pipefail
           unzip -o CREDIXCEL-Control-fixed11-fcm-patch.zip -d buildsrc
+          SETTINGS_FILE="$(find buildsrc -type f -name settings.gradle.kts -print -quit)"
+          test -n "$SETTINGS_FILE"
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          test -d "$PROJECT_DIR/android/app"
+          echo "CREDIXCEL_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Proyecto Android localizado en: $PROJECT_DIR"
 
       - name: Integrar Firebase Cloud Messaging
         env:
@@ -57,15 +65,17 @@ jobs:
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/credixcel-signing/credixcel-release.jks" >> "$GITHUB_ENV"
 
       - name: Compilar APK
+        shell: bash
         run: |
-          cd buildsrc/CREDIXCEL-Control
+          set -euo pipefail
+          cd "$CREDIXCEL_PROJECT_DIR"
           gradle :android:app:assembleRelease --no-daemon
 
       - name: Verificar APK
         shell: bash
         run: |
           set -euo pipefail
-          APK="$(find buildsrc/CREDIXCEL-Control/android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)"
+          APK="$(find "$CREDIXCEL_PROJECT_DIR/android/app/build/outputs/apk/release" -maxdepth 1 -name '*.apk' -print -quit)"
           test -n "$APK"
           echo "APK generado: $APK"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
@@ -83,6 +93,6 @@ jobs:
         with:
           name: CREDIXCEL-Control-Release
           path: |
-            buildsrc/CREDIXCEL-Control/android/app/build/outputs/apk/release/*.apk
+            ${{ env.CREDIXCEL_PROJECT_DIR }}/android/app/build/outputs/apk/release/*.apk
             manifest.txt
           if-no-files-found: error
