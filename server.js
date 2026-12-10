@@ -642,7 +642,7 @@ app.post('/api/device/sync', async (req, res, next) => {
       lockMessage,
       lockMessageText: [lockMessage.screenTitle, lockMessage.title, lockMessage.body, lockMessage.instructions].join('\n'),
       uninstallBlocked: Boolean(row.uninstall_blocked),
-      contractStatus: row.contract_status || 'NONE', enrollmentComplete: Boolean(row.enrollment_complete), updatedAt: row.updated_at
+      contractStatus: row.contract_status || 'NONE', enrollmentComplete: Boolean(row.enrollment_complete), deviceOwnerConfirmed: Boolean(row.device_owner_confirmed), fcmRegistered: Boolean(row.fcm_token), updatedAt: row.updated_at
     });
   } catch (e) { next(e); }
 });
