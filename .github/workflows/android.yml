@@ -39,7 +39,7 @@ jobs:
 
       - name: Extraer proyecto Android
         run: |
-          unzip -o CREDIXCEL-Control-fixed7-sin-bloqueos.zip -d buildsrc
+          unzip -o CREDIXCEL-Control-fixed11-fcm-patch.zip -d buildsrc
 
       - name: Integrar Firebase Cloud Messaging
         env:
@@ -74,6 +74,9 @@ jobs:
           "$APKANALYZER" manifest print "$APK" > manifest.txt
           echo "=== Manifiesto ==="
           cat manifest.txt
+          grep -q 'package="com.credixcel.control"' manifest.txt
+          grep -q 'android:versionName="1.4.9"' manifest.txt
+          echo "Identidad y versión base 1.4.9 verificadas."
 
       - name: Guardar APK y manifiesto
         uses: actions/upload-artifact@v4
