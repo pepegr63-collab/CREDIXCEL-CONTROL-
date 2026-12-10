@@ -422,6 +422,12 @@ jobs:
           set -euo pipefail
           python3 scripts/fixed30-home-boot-diagnostics.py "$PROJECT_DIR"
 
+      - name: Serialize boot recovery behind authenticated server sync (1.4.9-r4)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed31-authenticated-boot-gate.py "$PROJECT_DIR"
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
