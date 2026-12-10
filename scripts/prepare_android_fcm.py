@@ -259,3 +259,5 @@ object FcmCommandProcessor {
 ''', encoding="utf-8")
 
 print("Integración FCM preparada; google-services.json validado y archivos Android actualizados.")
+
+# Keep the Android build trigger aligned with the server sync response changes.
