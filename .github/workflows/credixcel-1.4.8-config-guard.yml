@@ -21,6 +21,7 @@ on:
       - feature/global-lock-screen-message-android
       - feature/1.4.8-config-guard-panel
       - feature/1.4.9-launcher-alias-ack-retry
+      - fix/1.4.9-enrollment-autoconfirm-r1
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -41,6 +42,7 @@ on:
       - 'scripts/fixed21-global-lock-message.py'
       - 'scripts/fixed22-enrollment-completion.py'
       - 'scripts/fixed27-config-guard-visibility.py'
+      - 'scripts/fixed28-enrollment-autoconfirm.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
