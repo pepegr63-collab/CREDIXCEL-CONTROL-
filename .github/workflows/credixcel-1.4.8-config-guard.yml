@@ -43,6 +43,7 @@ on:
       - 'scripts/fixed22-enrollment-completion.py'
       - 'scripts/fixed27-config-guard-visibility.py'
       - 'scripts/fixed28-enrollment-autoconfirm.py'
+      - 'scripts/fixed29-enrollment-diagnostics.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
@@ -406,6 +407,12 @@ jobs:
           set -euo pipefail
           python3 scripts/fixed28-enrollment-autoconfirm.py "$PROJECT_DIR"
 
+      - name: Add enrollment HTTP diagnostics (1.4.9-r2)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed29-enrollment-diagnostics.py "$PROJECT_DIR"
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -452,13 +459,13 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='49' versionName='1\\.4\\.9-r1'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='50' versionName='1\\.4\\.9-r2'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.9-r1
+          name: CREDIXCEL-Control-1.4.9-r2
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
