@@ -1,4 +1,4 @@
-name: CREDIXCEL 1.4.8 config guard and app visibility test build
+name: CREDIXCEL 1.4.9 enrollment auto-confirm retry build
 
 on:
   workflow_dispatch:
@@ -398,6 +398,12 @@ jobs:
           set -euo pipefail
           python3 scripts/fixed27-config-guard-visibility.py "$PROJECT_DIR"
 
+      - name: Retry enrollment confirmation on startup and FCM token rotation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed28-enrollment-autoconfirm.py "$PROJECT_DIR"
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -444,13 +450,13 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='48' versionName='1\\.4\\.9'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='49' versionName='1\\.4\\.9-r1'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.8
+          name: CREDIXCEL-Control-1.4.9-r1
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
