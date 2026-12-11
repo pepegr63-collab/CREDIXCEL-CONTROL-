@@ -533,3 +533,5 @@ jobs:
           if-no-files-found: error
 
 # Rebuild after correcting the ComponentName import in fixed27.
+
+# r10 build source pinned to the isolated Lock Task guard branch.
