@@ -28,6 +28,7 @@ on:
       - fix/1.4.9-boot-timing-r7
       - fix/1.4.9-boot-trace-r8
       - fix/1.4.9-boot-lifecycle-r9
+      - fix/1.4.9-locktask-guard-r10
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -57,6 +58,7 @@ on:
       - 'scripts/fixed34-boot-timing-diagnostics.py'
       - 'scripts/fixed35-persistent-boot-trace.py'
       - 'scripts/fixed36-boot-lifecycle-trace.py'
+      - 'scripts/fixed37-locktask-guard-r10.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
@@ -468,6 +470,12 @@ jobs:
           set -euo pipefail
           python3 scripts/fixed36-boot-lifecycle-trace.py "$PROJECT_DIR"
 
+      - name: Guard authenticated Lock Task cleanup and add allowlist diagnostics (1.4.9-r10)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed37-locktask-guard-r10.py "$PROJECT_DIR"
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -514,13 +522,13 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='57' versionName='1\\.4\\.9-r9'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='58' versionName='1\\.4\\.9-r10'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.9-r9
+          name: CREDIXCEL-Control-1.4.9-r10
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
