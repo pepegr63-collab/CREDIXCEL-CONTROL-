@@ -137,3 +137,5 @@ print("PASS: lifecycle events include taskId, isTaskRoot, lockTaskMode, intent a
 print("PASS: diagnostic session remains latched after BOOT_COMPLETED launch")
 print("PASS: no Lock Task policy, FCM, network, command, or unlock authorization changes")
 print("PASS: versionName=1.4.9-r9 versionCode=57")
+
+# Workflow trigger refresh: r9 version verification is pinned to code 57.
