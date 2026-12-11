@@ -27,6 +27,7 @@ on:
       - fix/1.4.9-boot-local-lock-r6
       - fix/1.4.9-boot-timing-r7
       - fix/1.4.9-boot-trace-r8
+      - fix/1.4.9-boot-lifecycle-r9
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -55,6 +56,7 @@ on:
       - 'scripts/fixed33-boot-relaunch-managed-home.py'
       - 'scripts/fixed34-boot-timing-diagnostics.py'
       - 'scripts/fixed35-persistent-boot-trace.py'
+      - 'scripts/fixed36-boot-lifecycle-trace.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
@@ -460,6 +462,12 @@ jobs:
           set -euo pipefail
           python3 scripts/fixed35-persistent-boot-trace.py "$PROJECT_DIR"
 
+      - name: Trace Activity lifecycle and Lock Task state after boot (1.4.9-r9)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed36-boot-lifecycle-trace.py "$PROJECT_DIR"
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -512,7 +520,7 @@ jobs:
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.9-r8
+          name: CREDIXCEL-Control-1.4.9-r9
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
