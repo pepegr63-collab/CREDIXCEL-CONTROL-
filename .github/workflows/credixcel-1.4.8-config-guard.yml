@@ -26,6 +26,7 @@ on:
       - fix/1.4.9-boot-local-lock-r5
       - fix/1.4.9-boot-local-lock-r6
       - fix/1.4.9-boot-timing-r7
+      - fix/1.4.9-boot-trace-r8
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
