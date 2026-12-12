@@ -130,7 +130,7 @@ gradle = gradle.replace('versionName = "1.4.9-r17"', 'versionName = "1.4.10-r1"'
 gradle_path.write_text(gradle, encoding="utf-8")
 
 assert 'Settings.Panel.ACTION_INTERNET_CONNECTIVITY' in main
-assert 'connectivityScreenVisible && lockScreenVisible' in main
+assert 'lockScreenVisible && connectivityScreenVisible' in main
 assert 'setLockTaskPackages(admin(context), arrayOf(context.packageName))' not in main
 print("PASS: dedicated connectivity entry screen added; Android Internet panel only; no Settings allowlist changes.")
 print("PASS: versionName=1.4.10-r1, versionCode=66")
