@@ -61,6 +61,11 @@ if old_after in receiver:
     receiver = receiver.replace(old_after, new_after, 1)
 elif "BOOT_RECOVERY_LAUNCH_SUCCEEDED" not in receiver:
     raise SystemExit("No se encontró el resultado startActivity r11")
+receiver = receiver.replace(
+    'Log.e("CredixcelBoot", "BOOT_COMPLETED: MainActivity launch was blocked; HOME recovery remains available", e)',
+    'Log.e("CredixcelBoot", "Boot recovery launch was blocked; HOME recovery remains available", e)',
+    1
+)
 receiver_path.write_text(receiver, encoding="utf-8")
 
 manifest = manifest_path.read_text(encoding="utf-8")
