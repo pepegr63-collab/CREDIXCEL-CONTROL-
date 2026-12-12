@@ -30,7 +30,7 @@ helper = marker + """
         return runCatching {
             val manager = dpm(context)
             val userManager = context.getSystemService(android.os.UserManager::class.java)
-            manager.isUninstallBlocked(context, context.packageName) &&
+            manager.isUninstallBlocked(admin(context), context.packageName) &&
                 userManager.hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET) &&
                 userManager.hasUserRestriction(UserManager.DISALLOW_SAFE_BOOT)
         }.getOrDefault(false)
