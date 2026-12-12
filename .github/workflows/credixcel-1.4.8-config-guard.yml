@@ -35,6 +35,7 @@ on:
       - fix/1.4.9-direct-boot-r14
       - fix/1.4.9-lock-status-r15
       - fix/1.4.9-auto-status-r16
+      - fix/1.4.9-boot-fast-lock-r17
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -71,6 +72,7 @@ on:
       - 'scripts/fixed41-direct-boot-recovery-r14.py'
       - 'scripts/fixed42-lock-status-r15.py'
       - 'scripts/fixed43-auto-status-refresh-r16.py'
+      - 'scripts/fixed44-boot-fast-lock-r17.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
@@ -524,6 +526,12 @@ jobs:
           set -euo pipefail
           python3 scripts/fixed43-auto-status-refresh-r16.py "$PROJECT_DIR"
 
+      - name: Apply verified fast path for protected boot Lock Task (1.4.9-r17)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed44-boot-fast-lock-r17.py "$PROJECT_DIR"
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -570,13 +578,13 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='64' versionName='1\\.4\\.9-r16'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='65' versionName='1\\.4\\.9-r17'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.9-r16
+          name: CREDIXCEL-Control-1.4.9-r17
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
