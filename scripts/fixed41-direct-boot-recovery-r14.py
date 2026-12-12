@@ -90,8 +90,8 @@ method = '''    }
             val line = "wallClockMs=${System.currentTimeMillis()} elapsedRealtimeMs=${SystemClock.elapsedRealtime()} event=$event"
             Log.i("CREDIXCEL-DIRECT-BOOT", line)
             runCatching {
-                FileOutputStream(File(deviceContext.filesDir, "credixcel-direct-boot-trace.txt"), true)
-                    .bufferedWriter().use { it.append(line).newLine() }
+                File(deviceContext.filesDir, "credixcel-direct-boot-trace.txt")
+                    .appendText(line + "\n", Charsets.UTF_8)
             }.onFailure { Log.e("CREDIXCEL-DIRECT-BOOT", "TRACE_WRITE_FAILED", it) }
         }
 
