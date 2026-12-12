@@ -51,7 +51,7 @@ if "ACTION_LOCKED_BOOT_COMPLETED" in receiver:
     raise SystemExit("Receiver already contains a Direct Boot implementation; refusing duplicate patch")
 receiver = receiver.replace(
     "import android.content.pm.PackageManager\n",
-    "import android.content.pm.PackageManager\nimport android.os.SystemClock\nimport java.io.File\nimport java.io.FileOutputStream\n",
+    "import android.content.pm.PackageManager\nimport android.os.SystemClock\nimport java.io.File\n",
     1
 )
 anchor = '''    override fun onReceive(context: Context, intent: Intent) {
@@ -91,7 +91,7 @@ method = '''    }
             Log.i("CREDIXCEL-DIRECT-BOOT", line)
             runCatching {
                 File(deviceContext.filesDir, "credixcel-direct-boot-trace.txt")
-                    .appendText(line + "\n", Charsets.UTF_8)
+                    .appendText(line + "\\n", Charsets.UTF_8)
             }.onFailure { Log.e("CREDIXCEL-DIRECT-BOOT", "TRACE_WRITE_FAILED", it) }
         }
 
