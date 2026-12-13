@@ -73,7 +73,7 @@ def main(s):
 
  # Retry synchronization automatically as soon as Android reports a usable default network.
  if "import android.net.ConnectivityManager" not in s:
-  s=s.replace("import android.util.Log\\n","import android.util.Log\\nimport android.net.ConnectivityManager\\nimport android.net.Network\\n",1)
+  s=s.replace("import android.util.Log\n","import android.util.Log\nimport android.net.ConnectivityManager\nimport android.net.Network\n",1)
  field='''    private var commandReceiverRegistered = false
 '''
  if field in s and "offlineUnlockNetworkCallback" not in s:
@@ -106,13 +106,29 @@ def main(s):
         }
 ''',1)
  old='''    private fun syncPendingOfflineUnlock() {
-        if(!::prefs.isInitialized || !prefs.manualUnlockPendingSync || prefs.pendingOfflineUnlockToken.isNullOrBlank()) return
+        if(!::prefs.isInitialized || !prefs.manualUnlockPendingSync ||
+            prefs.pendingOfflineUnlockToken.isNullOrBlank() || offlineUnlockSyncInProgress) return
+        offlineUnlockSyncInProgress = true
         lifecycleScope.launch(Dispatchers.IO) {
-            val did=prefs.deviceId ?: return@launch; val dt=prefs.token ?: return@launch
-            val aid=Settings.Secure.getString(contentResolver,Settings.Secure.ANDROID_ID) ?: "unknown"
-            runCatching { buildApi(prefs.serverUrl).redeemOfflineUnlock(com.credixcel.control.network.OfflineUnlockRedeemRequest(did,dt,prefs.pendingOfflineUnlockToken!!,aid)) }
-                .onSuccess { r -> if(r.accepted) { prefs.lastDeviceStatus=r.deviceStatus; prefs.lastContractStatus=if(r.contractActive) "ACTIVE" else "REVIEW_REQUIRED"; prefs.pendingOfflineUnlockToken=null; prefs.manualUnlockPendingSync=false } }
-                .onFailure { Log.w("CREDIXCEL-OFFLINE-UNLOCK","Sync pending: "+it.message) }
+            try {
+                val did=prefs.deviceId ?: return@launch
+                val dt=prefs.token ?: return@launch
+                val aid=Settings.Secure.getString(contentResolver,Settings.Secure.ANDROID_ID) ?: "unknown"
+                val pendingToken=prefs.pendingOfflineUnlockToken ?: return@launch
+                val response=buildApi(prefs.serverUrl).redeemOfflineUnlock(
+                    com.credixcel.control.network.OfflineUnlockRedeemRequest(did,dt,pendingToken,aid))
+                if(response.accepted) {
+                    prefs.lastDeviceStatus=response.deviceStatus
+                    prefs.lastContractStatus=if(response.contractActive) "ACTIVE" else "REVIEW_REQUIRED"
+                    prefs.pendingOfflineUnlockToken=null
+                    prefs.manualUnlockPendingSync=false
+                    Log.i("CREDIXCEL-OFFLINE-UNLOCK","Pending offline authorization synchronized")
+                }
+            } catch(error: Exception) {
+                Log.w("CREDIXCEL-OFFLINE-UNLOCK","Sync pending; retry on network return or app resume: "+error.message)
+            } finally {
+                offlineUnlockSyncInProgress = false
+            }
         }
     }
 '''
@@ -143,10 +159,7 @@ def main(s):
         }
     }
 '''
- pattern = r'    private fun syncPendingOfflineUnlock\\(\\) \\{.*?\\n    \\}'
- replacement = new.strip("\\n")
- s, count = re.subn(pattern, lambda _: replacement, s, count=1, flags=re.S)
- if count != 1: raise SystemExit("No se encontró la función syncPendingOfflineUnlock para reemplazar")
+
 
 
  imp="import android.util.Base64\nimport org.json.JSONObject\nimport java.security.KeyFactory\nimport java.security.Signature\nimport java.security.spec.X509EncodedKeySpec\n"
