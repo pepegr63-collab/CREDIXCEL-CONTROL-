@@ -75,6 +75,7 @@ on:
       - 'scripts/fixed43-auto-status-refresh-r16.py'
       - 'scripts/fixed44-boot-fast-lock-r17.py'
       - 'scripts/fixed45-restricted-connectivity.py'
+      - 'scripts/fixed46-connectivity-locktask-guard.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
@@ -540,6 +541,12 @@ jobs:
           set -euo pipefail
           python3 scripts/fixed45-restricted-connectivity.py "$PROJECT_DIR"
 
+      - name: Prevent Settings panel launch inside strict Lock Task (1.4.10-r2)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed46-connectivity-locktask-guard.py "$PROJECT_DIR"
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -586,13 +593,13 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='66' versionName='1\\.4\\.10-r1'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='67' versionName='1\\.4\\.10-r2'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.10-r1
+          name: CREDIXCEL-Control-1.4.10-r2
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
