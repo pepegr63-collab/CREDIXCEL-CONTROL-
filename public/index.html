@@ -330,7 +330,7 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       d.enrollment_code, d.imei_1, d.imei_2, d.contract_status, d.unlock_ready,
       d.enrollment_complete, d.device_owner_confirmed,
       d.pending_command_id, d.pending_command_action, d.pending_command_status,
-      d.launcher_hidden, d.config_password_configured
+      d.launcher_hidden, d.config_password_configured, d.offline_unlock_token_id, d.offline_unlock_token
     ])]);
     if (renderKey === lastDevicesRenderKey) {
       if (refreshContractOptions) await loadContractOptions();
@@ -571,6 +571,36 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
         }
       };
 
+      const offlineUnlockTitle = document.createElement('h4');
+      offlineUnlockTitle.textContent = 'Código de liberación manual sin conexión';
+
+      const offlineUnlockNote = document.createElement('p');
+      offlineUnlockNote.setAttribute('aria-live', 'polite');
+      offlineUnlockNote.textContent = d.offline_unlock_token
+        ? 'Autorización firmada para este equipo y este bloqueo confirmado. Puede utilizarse una sola vez, incluso sin internet.'
+        : 'Aparecerá una autorización nueva cuando el equipo confirme un bloqueo remoto. La emisión requiere configurar la clave privada segura del servidor.';
+
+      const offlineUnlockToken = document.createElement('textarea');
+      offlineUnlockToken.readOnly = true;
+      offlineUnlockToken.rows = 4;
+      offlineUnlockToken.style.width = '100%';
+      offlineUnlockToken.value = d.offline_unlock_token || '';
+      offlineUnlockToken.placeholder = 'Aún no hay autorización disponible';
+
+      const copyOfflineUnlock = document.createElement('button');
+      copyOfflineUnlock.textContent = 'Copiar código de liberación manual';
+      copyOfflineUnlock.disabled = !d.offline_unlock_token;
+      copyOfflineUnlock.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(offlineUnlockToken.value);
+          alert('Código copiado. Entrégalo únicamente al responsable de este equipo.');
+        } catch (e) {
+          offlineUnlockToken.focus();
+          offlineUnlockToken.select();
+          alert('No se pudo copiar automáticamente. Selecciona y copia el texto manualmente.');
+        }
+      };
+
       const unlockButton = document.createElement('button');
       unlockButton.textContent = 'Enviar liberación CREDIXCEL';
       unlockButton.disabled = !d.fcm_registered || Boolean(pendingAction) || !d.unlock_ready || d.contract_status !== 'ACTIVE';
@@ -630,6 +660,10 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
         actionsTitle,
         lockButton,
         lockStatusNote,
+        offlineUnlockTitle,
+        offlineUnlockNote,
+        offlineUnlockToken,
+        copyOfflineUnlock,
         unlockButton,
         unlockStatusNote,
         imeiTitle,
