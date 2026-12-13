@@ -70,6 +70,21 @@ function validImei(value) {
 
   return sum % 10 === 0;
 }
+
+// Offline manual-unlock authorizations are signed by a server-only RSA private key.
+// The corresponding public key is embedded in Android; never store the private key in the APK.
+function issueOfflineUnlockToken(deviceId, lockCommandId) {
+  const privatePem = process.env.OFFLINE_UNLOCK_PRIVATE_KEY_PEM;
+  if (!privatePem) return null;
+  const payload = {
+    v: 1, iss: 'CREDIXCEL-Control', aud: 'CREDIXCEL-Android',
+    jti: id(), deviceId, lockCommandId, issuedAt: Date.now()
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto.sign('RSA-SHA256', Buffer.from(encoded), privatePem).toString('base64url');
+  return { payload, token: encoded + '.' + signature };
+}
+
 const DEFAULT_LOCK_MESSAGE = Object.freeze({
   screenTitle: 'CREDIXCEL CONTROL',
   title: 'CREDIXCEL CONTROL DISPOSITIVO ADMINISTRADO',
@@ -194,6 +209,22 @@ async function initDb() {
     CREATE INDEX IF NOT EXISTS device_recovery_codes_device_idx
       ON device_recovery_codes(device_id, used_at, expires_at);
 
+
+    CREATE TABLE IF NOT EXISTS device_offline_unlocks (
+      id TEXT PRIMARY KEY,
+      device_id TEXT NOT NULL REFERENCES devices(id),
+      lock_command_id TEXT NOT NULL UNIQUE REFERENCES device_commands(id),
+      token_id TEXT NOT NULL UNIQUE,
+      token TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'ISSUED',
+      created_at TEXT NOT NULL,
+      consumed_at TEXT,
+      consumed_android_id TEXT,
+      sync_result TEXT
+    );
+    CREATE INDEX IF NOT EXISTS device_offline_unlocks_device_status_idx
+      ON device_offline_unlocks(device_id, status, created_at DESC);
 
     CREATE UNIQUE INDEX IF NOT EXISTS devices_imei_1_unique
     ON devices(imei_1) WHERE imei_1 IS NOT NULL AND imei_1 <> '';
@@ -603,6 +634,21 @@ app.post('/api/device/commands/ack', async (req, res, next) => {
         [now(), deviceId]
       );
       await audit('DEVICE_LOCKED_REMOTE', 'device', deviceId, commandId);
+      // Issue one signed, device- and lock-specific offline authorization only after Android confirms LOCK.
+      const authorization = issueOfflineUnlockToken(deviceId, commandId);
+      if (authorization) {
+        const tokenHash = crypto.createHash('sha256').update(authorization.token).digest('hex');
+        await pool.query(
+          `INSERT INTO device_offline_unlocks
+             (id,device_id,lock_command_id,token_id,token,token_hash,status,created_at)
+           VALUES($1,$2,$3,$4,$5,$6,'ISSUED',$7)
+           ON CONFLICT(lock_command_id) DO NOTHING`,
+          [id(), deviceId, commandId, authorization.payload.jti, authorization.token, tokenHash, now()]
+        );
+        await audit('DEVICE_OFFLINE_UNLOCK_ISSUED', 'device', deviceId, commandId);
+      } else {
+        await audit('DEVICE_OFFLINE_UNLOCK_NOT_ISSUED', 'device', deviceId, 'Falta OFFLINE_UNLOCK_PRIVATE_KEY_PEM; no se emitió autorización.');
+      }
     } else if (ok && command.rows[0].action === 'UNLOCK_DEVICE') {
       await pool.query(
         "UPDATE devices SET status='ACTIVE', message='Liberación administrativa CREDIXCEL confirmada por el dispositivo', updated_at=$1 WHERE id=$2",
@@ -728,7 +774,10 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
       ) AS unlock_ready,
       pending.id AS pending_command_id,
       pending.action AS pending_command_action,
-      pending.status AS pending_command_status
+      pending.status AS pending_command_status,
+      offline.token AS offline_unlock_token,
+      offline.token_id AS offline_unlock_token_id,
+      offline.created_at AS offline_unlock_created_at
       FROM devices d
       LEFT JOIN LATERAL (
         SELECT id, action, status
@@ -751,6 +800,12 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
         FROM audit
         WHERE entity='device' AND entity_id=d.id AND action='DEVICE_ENROLLED'
       ) enrollment ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT token, token_id, created_at
+        FROM device_offline_unlocks
+        WHERE device_id=d.id AND status='ISSUED'
+        ORDER BY created_at DESC, id DESC LIMIT 1
+      ) offline ON TRUE
       LEFT JOIN clients c ON c.id=ct.client_id
       ORDER BY enrollment.enrolled_at DESC NULLS LAST, d.updated_at DESC
     `);
