@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys
 root=Path(sys.argv[1]); base=root/"android/app/src/main/java/com/credixcel/control"
-PUB="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAgl+ErgkJKzsrO45wDX8J/sdUzV12TF35vpCl0k6Risns6bPna22vtPS+TBUaxyBYqcGBKpC3m3yNEgI5OT5Cv9FIAiOOwURXVyH+DQEGbZwd++P+Tl1tKTRCCptYMK8O28teCWAWLddPXpOk4+D9lsA98ZFFN6egSD7ymFEiSPQ+2+ifiwG0K1AiJobvgCVIaPdnvwoGM6N6aImBLZopKLccSwQhBDW1ylvDWwtVpik6altV05rkj6BtVGInviZQNsKHH4bVt3FNI6luNGl5OvWrZLJ6ToGcd4K148XbTLJ/EoDAEgkRO60VWEEHs4Nu7o/IGcKLOI64pLUEi8m/5QIDAQAB"
+PUB="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7JQg+jo38diStn3+Xmw1ATBNIwBIm76c3A8OUJy7jXx2Z7teGTU/3cE7eD69bdvBQhPiNBgZyKcnD6XCIJ9kfgRSd3chboMfXsYC6pBEa4p3VNcZwtuPhQMz0JiB0M+zKFu5IefHS206ojxdJrx2daGIQ2ojh7IMlR905oRcXXMPeacRUY2ogMEcjkZFpaw8Np9BH6YGLT/MXltOjazXDHT+QTXlJVjr21pxc95GcADYn78cFqAFzwDwvnMlmgjNUNInM/nrpJCaaz6adABjZHWD+l24NYs42CXY1fgCpjti1iYplVMhJ4vy+xtCOTSFiflr+djRPH6x3rIX7ZPkhQIDAQAB"
 def edit(rel,fn):
  p=base/rel; old=p.read_text(); new=fn(old)
  if new==old: raise SystemExit("Patch base mismatch: "+rel)
