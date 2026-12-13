@@ -673,6 +673,52 @@ app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
       return res.status(400).json({ error: 'Faltan credenciales o datos de la autorización manual.' });
     }
     if (token.length > 4096) return res.status(413).json({ error: 'Autorización demasiado larga.' });
+
+    // Authenticate the physical device before accepting or counting an authorization attempt.
+    const deviceAuth = await pool.query(
+      'SELECT id FROM devices WHERE id=$1 AND device_token=$2',
+      [deviceId, deviceToken]
+    );
+    if (!deviceAuth.rowCount) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+
+    const parts = token.split('.');
+    if (parts.length !== 2 || !/^[A-Za-z0-9_-]+$/.test(parts[0]) || !/^[A-Za-z0-9_-]+$/.test(parts[1])) {
+      return res.status(400).json({ error: 'Formato de autorización inválido.' });
+    }
+    let payload;
+    try {
+      payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    } catch {
+      return res.status(400).json({ error: 'Contenido de autorización inválido.' });
+    }
+
+    // Verify the actual RSA signature, not just the presence of a matching database row.
+    // No expiration is applied: an issued authorization remains usable after days offline.
+    try {
+      const privatePem = process.env.OFFLINE_UNLOCK_PRIVATE_KEY_PEM;
+      if (!privatePem) return res.status(503).json({ error: 'La validación de autorizaciones offline no está configurada.' });
+      const publicKey = crypto.createPublicKey(privatePem);
+      const validSignature = crypto.verify(
+        'RSA-SHA256',
+        Buffer.from(parts[0]),
+        publicKey,
+        Buffer.from(parts[1], 'base64url')
+      );
+      if (!validSignature) return res.status(401).json({ error: 'Firma de autorización inválida.' });
+    } catch (keyError) {
+      console.error('OFFLINE_UNLOCK_SIGNATURE_CONFIGURATION_ERROR:', keyError.message);
+      return res.status(503).json({ error: 'No se pudo validar la firma de la autorización.' });
+    }
+
+    const issuedAt = Number(payload?.issuedAt);
+    if (!Number.isFinite(issuedAt) || issuedAt <= 0 || issuedAt > Date.now() + 5 * 60 * 1000 ||
+        payload.v !== 1 || payload.iss !== 'CREDIXCEL-Control' ||
+        payload.aud !== 'CREDIXCEL-Android' || payload.deviceId !== deviceId ||
+        typeof payload.lockCommandId !== 'string' || !payload.lockCommandId ||
+        typeof payload.jti !== 'string' || !payload.jti) {
+      return res.status(401).json({ error: 'La autorización no corresponde a este equipo o tiene datos inválidos.' });
+    }
+
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     await client.query('BEGIN');
     const found = await client.query(
@@ -684,57 +730,60 @@ app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
       [deviceId, tokenHash]
     );
     const authorization = found.rows[0];
-    if (!authorization || authorization.device_token !== deviceToken || authorization.token !== token) {
+    if (!authorization || authorization.device_token !== deviceToken || authorization.token !== token ||
+        payload.lockCommandId !== authorization.lock_command_id || payload.jti !== authorization.token_id) {
       await client.query('ROLLBACK');
+      await audit('DEVICE_OFFLINE_UNLOCK_REJECTED', 'device', deviceId, 'Autorización inexistente, alterada o no vinculada al bloqueo registrado');
       return res.status(401).json({ error: 'Autorización inválida o perteneciente a otro equipo.' });
     }
-    let payload;
-    try {
-      const encodedPayload = token.split('.')[0];
-      if (token.split('.').length !== 2) throw new Error('format');
-      payload = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8'));
-    } catch {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Formato de autorización inválido.' });
-    }
-    if (payload.v !== 1 || payload.iss !== 'CREDIXCEL-Control' ||
-        payload.aud !== 'CREDIXCEL-Android' || payload.deviceId !== deviceId ||
-        payload.lockCommandId !== authorization.lock_command_id ||
-        payload.jti !== authorization.token_id) {
-      await client.query('ROLLBACK');
-      return res.status(401).json({ error: 'La autorización no corresponde a este equipo o bloqueo.' });
-    }
+
+    const contract = await client.query(
+      "SELECT id FROM contracts WHERE device_id=$1 AND status='ACTIVE' ORDER BY created_at DESC, id DESC LIMIT 1",
+      [deviceId]
+    );
+    const contractActive = Boolean(contract.rowCount);
+
     if (authorization.status === 'CONSUMED') {
       if (authorization.consumed_android_id !== String(androidId)) {
         await client.query('ROLLBACK');
         return res.status(409).json({ error: 'La autorización ya fue utilizada por otro dispositivo.' });
       }
+      // Idempotent retry after a lost HTTP response. Re-evaluate contract status now.
+      if (contractActive) {
+        await client.query(
+          "UPDATE devices SET status='ACTIVE', message='Liberación manual offline sincronizada; contrato ACTIVE confirmado', updated_at=$1 WHERE id=$2",
+          [now(), deviceId]
+        );
+      }
       await client.query('COMMIT');
       return res.json({
-        accepted: true, idempotent: true,
-        contractActive: authorization.sync_result === 'ACTIVE',
-        deviceStatus: authorization.sync_result === 'ACTIVE' ? 'ACTIVE' : 'LOCKED'
+        accepted: true, idempotent: true, contractActive,
+        deviceStatus: contractActive ? 'ACTIVE' : 'MANUAL_UNLOCK_PENDING_REVIEW',
+        message: contractActive
+          ? 'Liberación manual sincronizada; contrato ACTIVE confirmado.'
+          : 'El equipo permanece liberado localmente; el contrato requiere revisión y el servidor no lo marca ACTIVE.'
       });
     }
     if (authorization.status !== 'ISSUED') {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'La autorización ya no está disponible.' });
     }
-    const contract = await client.query(
-      "SELECT id FROM contracts WHERE device_id=$1 AND status='ACTIVE' ORDER BY created_at DESC, id DESC LIMIT 1",
-      [deviceId]
-    );
-    const contractActive = Boolean(contract.rowCount);
+
     const completedAt = now();
     await client.query(
       `UPDATE device_offline_unlocks
        SET status='CONSUMED', consumed_at=$1, consumed_android_id=$2, sync_result=$3
-       WHERE id=$4`,
+       WHERE id=$4 AND status='ISSUED'`,
       [completedAt, String(androidId).slice(0, 160), contractActive ? 'ACTIVE' : 'CONTRACT_NOT_ACTIVE', authorization.id]
     );
     if (contractActive) {
       await client.query(
         "UPDATE devices SET status='ACTIVE', message='Liberación manual offline validada y sincronizada; contrato ACTIVE', updated_at=$1 WHERE id=$2",
+        [completedAt, deviceId]
+      );
+    } else {
+      await client.query(
+        "UPDATE devices SET message='Liberación manual local sincronizada; contrato pendiente de revisión administrativa', updated_at=$1 WHERE id=$2",
         [completedAt, deviceId]
       );
     }
@@ -746,10 +795,10 @@ app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
     await client.query('COMMIT');
     res.json({
       accepted: true, idempotent: false, contractActive,
-      deviceStatus: contractActive ? 'ACTIVE' : 'LOCKED',
+      deviceStatus: contractActive ? 'ACTIVE' : 'MANUAL_UNLOCK_PENDING_REVIEW',
       message: contractActive
         ? 'Liberación manual sincronizada; contrato ACTIVE confirmado.'
-        : 'Autorización consumida. El contrato no está ACTIVE; el servidor no marcará el equipo como ACTIVE.'
+        : 'Autorización consumida. El equipo permanece liberado localmente; el contrato requiere revisión y el servidor no lo marcará ACTIVE.'
     });
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
