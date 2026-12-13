@@ -558,6 +558,15 @@ jobs:
           set -euo pipefail
           python3 scripts/offline-manual-unlock-android.py "$PROJECT_DIR"
 
+      - name: Add persistent offline-unlock synchronization with WorkManager (1.4.11-r2)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/offline-unlock-workmanager.py "$PROJECT_DIR"
+          grep -q "class OfflineUnlockSyncWorker" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/OfflineUnlockSync.kt"
+          grep -q "enqueueUniqueWork" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/OfflineUnlockSync.kt"
+          grep -q "OfflineUnlockSync.enqueue(this)" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
