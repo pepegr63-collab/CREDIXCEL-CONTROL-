@@ -160,7 +160,7 @@ def main(s):
     }
 '''
 
-    s=s.replace(old,new,1)
+ s=s.replace(old,new,1)
 
 
 
