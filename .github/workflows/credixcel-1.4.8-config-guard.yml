@@ -1,4 +1,5 @@
 name: CREDIXCEL 1.4.9 enrollment auto-confirm retry build
+# Rebuild isolated branch after offline manual unlock retry hardening
 
 on:
   workflow_dispatch:
