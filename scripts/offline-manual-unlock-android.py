@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+import re
 root=Path(sys.argv[1]); base=root/"android/app/src/main/java/com/credixcel/control"
 PUB="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7JQg+jo38diStn3+Xmw1ATBNIwBIm76c3A8OUJy7jXx2Z7teGTU/3cE7eD69bdvBQhPiNBgZyKcnD6XCIJ9kfgRSd3chboMfXsYC6pBEa4p3VNcZwtuPhQMz0JiB0M+zKFu5IefHS206ojxdJrx2daGIQ2ojh7IMlR905oRcXXMPeacRUY2ogMEcjkZFpaw8Np9BH6YGLT/MXltOjazXDHT+QTXlJVjr21pxc95GcADYn78cFqAFzwDwvnMlmgjNUNInM/nrpJCaaz6adABjZHWD+l24NYs42CXY1fgCpjti1iYplVMhJ4vy+xtCOTSFiflr+djRPH6x3rIX7ZPkhQIDAQAB"
 def edit(rel,fn):
@@ -142,8 +143,11 @@ def main(s):
         }
     }
 '''
- if old not in s: raise SystemExit("Sync function anchor mismatch")
- s=s.replace(old,new,1)
+ pattern = r'    private fun syncPendingOfflineUnlock\\(\\) \\{.*?\\n    \\}'
+ replacement = new.strip("\\n")
+ s, count = re.subn(pattern, lambda _: replacement, s, count=1, flags=re.S)
+ if count != 1: raise SystemExit("No se encontró la función syncPendingOfflineUnlock para reemplazar")
+
 
  imp="import android.util.Base64\nimport org.json.JSONObject\nimport java.security.KeyFactory\nimport java.security.Signature\nimport java.security.spec.X509EncodedKeySpec\n"
  if "import android.util.Base64" not in s:s=s.replace("import android.util.Log\n","import android.util.Log\n"+imp,1)
