@@ -258,6 +258,101 @@ function admin(req, res, next) {
 }
 
 app.use(express.static(path.join(__dirname, 'public')));
+
+/*
+ * Staging-only integration harness. Disabled unless the explicit environment
+ * switch is present; also requires an authenticated admin JWT.
+ * Creates clearly labelled synthetic rows and exercises the real redeem route.
+ */
+app.post('/api/admin/offline-unlock/self-test', admin, async (req, res, next) => {
+  if (process.env.OFFLINE_UNLOCK_TEST_MODE !== 'true') {
+    return res.status(404).json({ error: 'Not found' });
+  }
+  const client = await pool.connect();
+  const fixture = 'offline-test-' + id();
+  try {
+    if (!process.env.OFFLINE_UNLOCK_PRIVATE_KEY_PEM) {
+      return res.status(503).json({ error: 'Signing key is not configured.' });
+    }
+    const stamp = now();
+    const clientId = fixture + '-client';
+    const deviceId = fixture + '-device';
+    const otherDeviceId = fixture + '-other-device';
+    const contractId = fixture + '-contract';
+    const commandId = fixture + '-lock-command';
+    const deviceToken = crypto.randomBytes(32).toString('hex');
+    const otherDeviceToken = crypto.randomBytes(32).toString('hex');
+    const androidId = 'synthetic-android-' + crypto.randomBytes(8).toString('hex');
+
+    await client.query('BEGIN');
+    await client.query(
+      'INSERT INTO clients(id,name,phone,email,created_at) VALUES($1,$2,$3,$4,$5)',
+      [clientId, 'SYNTHETIC OFFLINE UNLOCK TEST', null, null, stamp]
+    );
+    await client.query(
+      `INSERT INTO devices(id,enrollment_code,device_token,device_name,android_id,status,updated_at,enrollment_complete,device_owner_confirmed)
+       VALUES($1,$2,$3,$4,$5,'LOCKED',$6,TRUE,TRUE),($7,$8,$9,$10,$11,'LOCKED',$6,TRUE,TRUE)`,
+      [deviceId, fixture.slice(-16).toUpperCase(), deviceToken, 'SYNTHETIC TEST DEVICE', androidId,
+       stamp, otherDeviceId, (fixture + '-other').slice(-16).toUpperCase(), otherDeviceToken,
+       'SYNTHETIC OTHER DEVICE', 'synthetic-other-android']
+    );
+    await client.query(
+      "INSERT INTO contracts(id,client_id,device_id,total_amount,monthly_amount,due_day,status,created_at) VALUES($1,$2,$3,100,10,1,'ACTIVE',$4)",
+      [contractId, clientId, deviceId, stamp]
+    );
+    await client.query(
+      "INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at,completed_at,result) VALUES($1,$2,'LOCK_DEVICE','EXECUTED',$3,$3,$3,'SYNTHETIC ACK')",
+      [commandId, deviceId, stamp]
+    );
+    await client.query('COMMIT');
+
+    const authorization = issueOfflineUnlockToken(deviceId, commandId);
+    if (!authorization) throw new Error('Token signing failed.');
+    const tokenHash = crypto.createHash('sha256').update(authorization.token).digest('hex');
+    await pool.query(
+      `INSERT INTO device_offline_unlocks(id,device_id,lock_command_id,token_id,token,token_hash,status,created_at)
+       VALUES($1,$2,$3,$4,$5,$6,'ISSUED',$7)`,
+      [id(), deviceId, commandId, authorization.payload.jti, authorization.token, tokenHash, now()]
+    );
+
+    const base = 'http://127.0.0.1:' + (process.env.PORT || 3000);
+    const postRedeem = async (did, dt, tok, aid) => {
+      const response = await fetch(base + '/api/device/offline-unlock/redeem', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ deviceId: did, deviceToken: dt, token: tok, androidId: aid })
+      });
+      return { status: response.status, body: await response.json() };
+    };
+
+    const wrongDevice = await postRedeem(otherDeviceId, otherDeviceToken, authorization.token, 'synthetic-other-android');
+    const first = await postRedeem(deviceId, deviceToken, authorization.token, androidId);
+    const retry = await postRedeem(deviceId, deviceToken, authorization.token, androidId);
+    const replay = await postRedeem(deviceId, deviceToken, authorization.token, 'different-synthetic-android');
+    const checks = {
+      wrongDeviceRejected: wrongDevice.status === 401,
+      firstUseAccepted: first.status === 200 && first.body.accepted === true && first.body.contractActive === true,
+      sameDeviceRetryIdempotent: retry.status === 200 && retry.body.accepted === true && retry.body.idempotent === true,
+      differentAndroidRejected: replay.status === 409
+    };
+    await audit('OFFLINE_UNLOCK_SYNTHETIC_SELF_TEST', 'test', fixture, JSON.stringify(checks));
+    res.status(Object.values(checks).every(Boolean) ? 200 : 500).json({
+      fixture, checks,
+      responses: {
+        wrongDevice: { status: wrongDevice.status, error: wrongDevice.body.error || null },
+        firstUse: { status: first.status, accepted: first.body.accepted === true, contractActive: first.body.contractActive === true },
+        sameDeviceRetry: { status: retry.status, idempotent: retry.body.idempotent === true },
+        differentAndroidReplay: { status: replay.status, error: replay.body.error || null }
+      },
+      note: 'Synthetic staging records retained for audit; no physical device was contacted.'
+    });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(e);
+  } finally {
+    client.release();
+  }
+});
+
 app.get('/health', (req, res) => res.json({ ok: true, service: 'CREDIXCEL Control' }));
 
 app.post('/api/admin/login', (req, res) => {
