@@ -160,6 +160,9 @@ def main(s):
     }
 '''
 
+    s=s.replace(old,new,1)
+
+
 
 
  imp="import android.util.Base64\nimport org.json.JSONObject\nimport java.security.KeyFactory\nimport java.security.Signature\nimport java.security.spec.X509EncodedKeySpec\n"
