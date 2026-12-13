@@ -226,6 +226,14 @@ async function initDb() {
     CREATE INDEX IF NOT EXISTS device_offline_unlocks_device_status_idx
       ON device_offline_unlocks(device_id, status, created_at DESC);
 
+    CREATE TABLE IF NOT EXISTS device_offline_unlock_attempts (
+      device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      window_started_at BIGINT NOT NULL DEFAULT 0,
+      blocked_until BIGINT NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE UNIQUE INDEX IF NOT EXISTS devices_imei_1_unique
     ON devices(imei_1) WHERE imei_1 IS NOT NULL AND imei_1 <> '';
 
@@ -681,6 +689,31 @@ app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
     );
     if (!deviceAuth.rowCount) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
 
+    // Persistent, atomic per-device throttle: 5 attempts per 15-minute window.
+    const attemptNow = Date.now();
+    const attemptState = await pool.query(
+      `INSERT INTO device_offline_unlock_attempts(device_id, attempts, window_started_at, blocked_until, updated_at)
+       VALUES($1, 1, $2, 0, $3)
+       ON CONFLICT(device_id) DO UPDATE SET
+         attempts = CASE WHEN $2 - device_offline_unlock_attempts.window_started_at >= 900000
+                         THEN 1 ELSE device_offline_unlock_attempts.attempts + 1 END,
+         window_started_at = CASE WHEN $2 - device_offline_unlock_attempts.window_started_at >= 900000
+                                  THEN $2 ELSE device_offline_unlock_attempts.window_started_at END,
+         blocked_until = CASE
+           WHEN device_offline_unlock_attempts.blocked_until > $2 THEN device_offline_unlock_attempts.blocked_until
+           WHEN (CASE WHEN $2 - device_offline_unlock_attempts.window_started_at >= 900000
+                      THEN 1 ELSE device_offline_unlock_attempts.attempts + 1 END) >= 5
+             THEN $2 + 900000 ELSE 0 END,
+         updated_at = $3
+       RETURNING attempts, blocked_until`,
+      [deviceId, attemptNow, now()]
+    );
+    if (Number(attemptState.rows[0]?.blocked_until || 0) > attemptNow) {
+      await audit('DEVICE_OFFLINE_UNLOCK_RATE_LIMITED', 'device', deviceId,
+        'Intentos de autorización offline excedidos; bloqueo temporal aplicado');
+      return res.status(429).json({ error: 'Demasiados intentos. Espera 15 minutos antes de volver a intentarlo.' });
+    }
+
     const parts = token.split('.');
     if (parts.length !== 2 || !/^[A-Za-z0-9_-]+$/.test(parts[0]) || !/^[A-Za-z0-9_-]+$/.test(parts[1])) {
       return res.status(400).json({ error: 'Formato de autorización inválido.' });
@@ -755,6 +788,10 @@ app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
           [now(), deviceId]
         );
       }
+      await client.query(
+        'UPDATE device_offline_unlock_attempts SET attempts=0, window_started_at=$1, blocked_until=0, updated_at=$2 WHERE device_id=$3',
+        [Date.now(), now(), deviceId]
+      );
       await client.query('COMMIT');
       return res.json({
         accepted: true, idempotent: true, contractActive,
@@ -791,6 +828,10 @@ app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
       'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
       [id(), contractActive ? 'DEVICE_OFFLINE_UNLOCK_CONFIRMED' : 'DEVICE_OFFLINE_UNLOCK_CONTRACT_REVIEW',
        'device', deviceId, JSON.stringify({ lockCommandId: authorization.lock_command_id, tokenId: authorization.token_id, contractActive }), completedAt]
+    );
+    await client.query(
+      'UPDATE device_offline_unlock_attempts SET attempts=0, window_started_at=$1, blocked_until=0, updated_at=$2 WHERE device_id=$3',
+      [Date.now(), completedAt, deviceId]
     );
     await client.query('COMMIT');
     res.json({
