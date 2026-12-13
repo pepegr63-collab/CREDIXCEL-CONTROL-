@@ -37,6 +37,7 @@ on:
       - fix/1.4.9-auto-status-r16
       - fix/1.4.9-boot-fast-lock-r17
       - feature/1.4.10-restricted-connectivity
+      - feature/offline-manual-unlock
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -76,6 +77,9 @@ on:
       - 'scripts/fixed44-boot-fast-lock-r17.py'
       - 'scripts/fixed45-restricted-connectivity.py'
       - 'scripts/fixed46-connectivity-locktask-guard.py'
+      - 'server.js'
+      - 'public/index.html'
+      - 'scripts/offline-manual-unlock-android.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
