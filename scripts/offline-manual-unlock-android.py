@@ -198,7 +198,10 @@ def main(s):
         val p=JSONObject(String(payloadBytes,Charsets.UTF_8))
         require(p.optInt("v")==1 && p.optString("iss")=="CREDIXCEL-Control" && p.optString("aud")=="CREDIXCEL-Android")
         require(p.optString("deviceId")==prefs.deviceId && p.optString("jti").isNotBlank() && p.optString("lockCommandId").isNotBlank())
-        val issued=p.optLong("issuedAt",0L); require(issued>0L && issued<=System.currentTimeMillis()+300000L)
+        val now=System.currentTimeMillis()
+        val issued=p.optLong("issuedAt",0L)
+        require(issued>0L && issued<=now+300000L) { "Fecha de autorización inválida." }
+        require(now-issued<=30L*60L*1000L) { "La autorización venció; solicita una nueva al administrador." }
         return p
     }
     private suspend fun releaseWithOfflineAuthorization(raw:String):String {
@@ -210,6 +213,11 @@ def main(s):
             if(!DeviceActions.clearKioskConfiguration(this,"signed_OFFLINE_MANUAL_AUTHORIZATION")) {
                 prefs.protectionActive=true; prefs.manualUnlockPendingSync=false; prefs.pendingOfflineUnlockToken=null
                 return "Android no confirmó la salida del modo protegido."
+            }
+            if(!DeviceActions.releaseFinancingProtection(this)) {
+                DeviceActions.configureKiosk(this); DeviceActions.applyFinancingProtection(this)
+                prefs.protectionActive=true; prefs.manualUnlockPendingSync=false; prefs.pendingOfflineUnlockToken=null
+                return "No se pudieron retirar todas las restricciones administrativas; se restauró la protección."
             }
             runCatching { if(getSystemService(ActivityManager::class.java).lockTaskModeState!=ActivityManager.LOCK_TASK_MODE_NONE) stopLockTask() }
             var stopped=false
