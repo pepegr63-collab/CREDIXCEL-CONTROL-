@@ -120,6 +120,13 @@
       <pre id="contractMessage"></pre>
     </section>
 
+    <section id="offlineUnlockSelfTestSection">
+      <h2>Prueba técnica: liberación manual offline (solo staging)</h2>
+      <p>Ejecuta una prueba con registros sintéticos en la base de staging. No envía órdenes al Xiaomi ni modifica equipos reales.</p>
+      <button id="runOfflineUnlockSelfTestButton" onclick="runOfflineUnlockSelfTest()">Ejecutar autoprueba de integración</button>
+      <pre id="offlineUnlockSelfTestResult" aria-live="polite"></pre>
+    </section>
+
     <section>
       <h2>Auditoría</h2>
       <p>Consulta los últimos 200 eventos registrados por el servidor.</p>
@@ -997,6 +1004,22 @@ async function createContract() {
     document.getElementById('contractMessage').textContent = e.message;
   }
 }
+async function runOfflineUnlockSelfTest() {
+  const button = document.getElementById('runOfflineUnlockSelfTestButton');
+  const output = document.getElementById('offlineUnlockSelfTestResult');
+  if (!confirm('Se crearán registros SINTÉTICOS de prueba en la base STAGING. No se contactará ningún teléfono. ¿Continuar?')) return;
+  button.disabled = true;
+  output.textContent = 'Ejecutando pruebas de firma, vinculación, primer uso, reintento y anti-replay...';
+  try {
+    const result = await api('/api/admin/offline-unlock/self-test', { method: 'POST', body: '{}' });
+    output.textContent = JSON.stringify(result, null, 2);
+  } catch (e) {
+    output.textContent = 'La autoprueba no terminó correctamente: ' + e.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function loadAudit() {
   const root = document.getElementById('audit');
   root.textContent = 'Consultando auditoría...';
