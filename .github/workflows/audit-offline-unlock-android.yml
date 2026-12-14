@@ -1,0 +1,51 @@
+name: Auditar protocolo offline en Android
+
+on:
+  push:
+    branches:
+      - integration/production-offline-unlock-panel
+    paths:
+      - ".github/workflows/audit-offline-unlock-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit-android-source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extraer fuente Android incluida en el ZIP
+        run: |
+          set -euo pipefail
+          mkdir -p audit-src
+          unzip -q CREDIXCEL-Control-fixed7-sin-bloqueos.zip -d audit-src
+          echo "=== Archivos Android relevantes ==="
+          find audit-src -type f \( -name '*.kt' -o -name '*.java' -o -name '*.xml' \) | sort
+
+      - name: Buscar implementación de autorización offline
+        run: |
+          set -euo pipefail
+          echo "=== Coincidencias de protocolo ==="
+          if grep -RniE 'offline.?unlock|unlock.?offline|OFFLINE_UNLOCK|RSA|SHA256|PublicKey|Signature|issuedAt|lockCommandId|redeem|1800000|30.?minutes|30.?minutos' audit-src/CREDIXCEL-Control/android/app/src; then
+            true
+          else
+            echo "NO se encontraron referencias al protocolo de autorización offline."
+          fi
+
+      - name: Mostrar puntos de entrada y flujo de comandos
+        run: |
+          set -euo pipefail
+          for f in \
+            audit-src/CREDIXCEL-Control/android/app/src/main/java/com/credixcel/control/MainActivity.kt \
+            audit-src/CREDIXCEL-Control/android/app/src/main/java/com/credixcel/control/network/Api.kt \
+            audit-src/CREDIXCEL-Control/android/app/src/main/java/com/credixcel/control/data/Prefs.kt \
+            audit-src/CREDIXCEL-Control/android/app/src/main/java/com/credixcel/control/fcm/CredixcelMessagingService.kt \
+            audit-src/CREDIXCEL-Control/android/app/src/main/java/com/credixcel/control/fcm/FcmCommandProcessor.kt; do
+            if [ -f "$f" ]; then
+              echo "===== $f ====="
+              sed -n '1,260p' "$f"
+            fi
+          done

@@ -329,7 +329,8 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       d.id, d.enrolled_at, d.device_name, d.status, d.fcm_registered, d.client_name, d.client_phone, d.client_id,
       d.enrollment_code, d.imei_1, d.imei_2, d.contract_status, d.unlock_ready,
       d.enrollment_complete, d.device_owner_confirmed,
-      d.pending_command_id, d.pending_command_action, d.pending_command_status
+      d.pending_command_id, d.pending_command_action, d.pending_command_status,
+      d.offline_unlock_token_id, d.offline_unlock_token
     ])]);
     if (renderKey === lastDevicesRenderKey) {
       if (refreshContractOptions) await loadContractOptions();
@@ -491,6 +492,32 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
         }
       };
 
+      const offlineTitle = document.createElement('h4');
+      offlineTitle.textContent = 'Autorización de desbloqueo sin conexión';
+      const offlineStatus = document.createElement('p');
+      offlineStatus.textContent = d.offline_unlock_token
+        ? 'Autorización firmada emitida tras confirmar el bloqueo. Vigencia máxima: 30 minutos desde su emisión.'
+        : 'Se emitirá automáticamente cuando el servidor reciba y confirme el ACK de un bloqueo remoto.';
+      const offlineToken = document.createElement('textarea');
+      offlineToken.readOnly = true;
+      offlineToken.rows = 3;
+      offlineToken.style.width = '100%';
+      offlineToken.value = d.offline_unlock_token || '';
+      offlineToken.placeholder = 'La autorización aparecerá aquí después del bloqueo confirmado.';
+      const copyOfflineToken = document.createElement('button');
+      copyOfflineToken.textContent = 'Copiar autorización firmada';
+      copyOfflineToken.disabled = !d.offline_unlock_token;
+      copyOfflineToken.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(offlineToken.value);
+          alert('Autorización copiada. Pégala completa en el equipo correspondiente.');
+        } catch(e) {
+          offlineToken.focus();
+          offlineToken.select();
+          alert('No se pudo copiar automáticamente. Selecciona y copia el texto completo.');
+        }
+      };
+
       const lockStatusNote = document.createElement('p');
       lockStatusNote.setAttribute('aria-live', 'polite');
       lockStatusNote.textContent = pendingAction === 'LOCK_DEVICE'
@@ -521,6 +548,10 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
         pingButton,
         actionsTitle,
         lockButton,
+        offlineTitle,
+        offlineStatus,
+        offlineToken,
+        copyOfflineToken,
         lockStatusNote,
         unlockButton,
         unlockStatusNote,
