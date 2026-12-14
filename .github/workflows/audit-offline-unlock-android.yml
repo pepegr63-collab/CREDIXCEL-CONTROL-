@@ -23,7 +23,7 @@ jobs:
           mkdir -p audit-src
           unzip -q CREDIXCEL-Control-fixed7-sin-bloqueos.zip -d audit-src
           echo "=== Archivos Android relevantes ==="
-          find audit-src -type f \\( -name '*.kt' -o -name '*.java' -o -name '*.xml' \\) | sort
+          find audit-src -type f \( -name '*.kt' -o -name '*.java' -o -name '*.xml' \) | sort
 
       - name: Buscar implementación de autorización offline
         run: |
