@@ -139,10 +139,10 @@ object OfflineUnlockSync {
 
 gradle = root / "android/app/build.gradle.kts"
 g = gradle.read_text(encoding="utf-8")
-if 'versionCode = 68' in g and 'versionName = "1.4.11-offline-unlock-r1"' in g:
-    g = g.replace("versionCode = 68", "versionCode = 69", 1)
-    g = g.replace('versionName = "1.4.11-offline-unlock-r1"', 'versionName = "1.4.11-offline-unlock-r2"', 1)
-elif not ('versionCode = 69' in g and 'versionName = "1.4.11-offline-unlock-r2"' in g):
+if 'versionCode = 70' in g and 'versionName = "1.4.11-offline-unlock-r3"' in g:
+    g = g.replace("versionCode = 70", "versionCode = 70", 1)
+    g = g.replace('versionName = "1.4.11-offline-unlock-r3"', 'versionName = "1.4.11-offline-unlock-r3"', 1)
+elif not ('versionCode = 70' in g and 'versionName = "1.4.11-offline-unlock-r3"' in g):
     raise SystemExit("Versión base inesperada; se cancela el parche.")
 gradle.write_text(g, encoding="utf-8")
-print("PASS: Worker persistente, red CONNECTED, trabajo único, reintento exponencial; versión 69/r2")
+print("PASS: Worker persistente, red CONNECTED, trabajo único, reintento exponencial; versión 70/r3")
