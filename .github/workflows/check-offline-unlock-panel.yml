@@ -31,5 +31,5 @@ jobs:
           grep -q "function issueOfflineUnlockToken" server.js
           grep -q "api/device/offline-unlock/redeem" server.js
           grep -q "DEVICE_OFFLINE_UNLOCK_ISSUED" server.js
-          grep -q "offline_unlock_token AS" server.js
+          grep -q "offline.token AS offline_unlock_token" server.js
           grep -q "Copiar autorización firmada" public/index.html
