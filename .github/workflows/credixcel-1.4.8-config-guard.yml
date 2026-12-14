@@ -566,7 +566,7 @@ jobs:
           grep -q "class OfflineUnlockSyncWorker" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/OfflineUnlockSync.kt"
           grep -q "enqueueUniqueWork" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/OfflineUnlockSync.kt"
           grep -q "OfflineUnlockSync.enqueue(this)" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
-grep -q "releaseFinancingProtection(this)" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          grep -q "releaseFinancingProtection(this)" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
 
       - name: Export generated Android source for lock-task review
         if: success()
