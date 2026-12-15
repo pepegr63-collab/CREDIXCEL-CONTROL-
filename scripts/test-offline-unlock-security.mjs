@@ -272,8 +272,8 @@ try {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ deviceId, deviceToken, token: currentToken, androidId: androidId + '-replacement' })
   });
-  assert.equal(replayOtherAndroid.status, 403,
-    'A consumed authorization must not be replayable from a different Android ID');
+  assert.equal(replayOtherAndroid.status, 401,
+    'A consumed authorization signed for the original Android ID must be rejected after the registered Android ID changes');
 
   console.log('PASS: ACK rollback/retry and idempotency; no-contract issuance blocked; remote unlock/stale-cycle revocation; RSA signature and payload tampering rejected; Android ID binding enforced; concurrent redeem serialized; successful ACTIVE-contract redemption and idempotent retry; persistent rate limit enforced.');
 } finally {
