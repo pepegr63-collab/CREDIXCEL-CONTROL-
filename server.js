@@ -862,42 +862,59 @@ app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
     }
     if (token.length > 4096) return res.status(413).json({ error: 'Autorización demasiado larga.' });
 
-    // Authenticate the physical device before accepting or counting an authorization attempt.
-    const deviceAuth = await pool.query(
-      'SELECT id, android_id FROM devices WHERE id=$1 AND device_token=$2',
+    // Authenticate and serialize attempts on the device row. The persistent throttle
+    // runs before Android ID comparison so mismatched identities count toward lockout.
+    await client.query('BEGIN');
+    const deviceAuth = await client.query(
+      'SELECT id, android_id FROM devices WHERE id=$1 AND device_token=$2 FOR UPDATE',
       [deviceId, deviceToken]
     );
-    if (!deviceAuth.rowCount) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+    if (!deviceAuth.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+    }
     const registeredAndroidId = String(deviceAuth.rows[0].android_id || '').trim();
+
+    // Persistent per-device throttle: six attempts per 15-minute window.
+    // A request during an active block is rejected without changing counters or audit.
+    const attemptNow = Date.now();
+    const priorAttempt = await client.query(
+      'SELECT attempts, window_started_at, blocked_until FROM device_offline_unlock_attempts WHERE device_id=$1 FOR UPDATE',
+      [deviceId]
+    );
+    const prior = priorAttempt.rows[0];
+    if (Number(prior?.blocked_until || 0) > attemptNow) {
+      await client.query('COMMIT');
+      return res.status(429).json({ error: 'Demasiados intentos. Espera 15 minutos antes de volver a intentarlo.' });
+    }
+
+    const windowExpired = !prior || attemptNow - Number(prior.window_started_at) >= 900000;
+    const attempts = windowExpired ? 1 : Number(prior.attempts) + 1;
+    const windowStartedAt = windowExpired ? attemptNow : Number(prior.window_started_at);
+    const blockedUntil = attempts >= 6 ? attemptNow + 900000 : 0;
+    await client.query(
+      `INSERT INTO device_offline_unlock_attempts(device_id, attempts, window_started_at, blocked_until, updated_at)
+       VALUES($1, $2, $3, $4, $5)
+       ON CONFLICT(device_id) DO UPDATE SET
+         attempts=EXCLUDED.attempts,
+         window_started_at=EXCLUDED.window_started_at,
+         blocked_until=EXCLUDED.blocked_until,
+         updated_at=EXCLUDED.updated_at`,
+      [deviceId, attempts, windowStartedAt, blockedUntil, now()]
+    );
+    if (attempts === 6) {
+      await client.query(
+        'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+        [id(), 'DEVICE_OFFLINE_UNLOCK_RATE_LIMITED', 'device', deviceId,
+          'Intentos de autorización offline excedidos; bloqueo temporal aplicado', now()]
+      );
+    }
+    await client.query('COMMIT');
+
     if (!registeredAndroidId || String(androidId).trim() !== registeredAndroidId) {
       await audit('DEVICE_OFFLINE_UNLOCK_ANDROID_ID_MISMATCH', 'device', deviceId,
         'El Android ID presentado no coincide con el registrado durante el enrolamiento.');
       return res.status(403).json({ error: 'La autorización debe sincronizarse desde el Android ID enrolado originalmente.' });
-    }
-
-    // Persistent, atomic per-device throttle: 5 attempts per 15-minute window.
-    const attemptNow = Date.now();
-    const attemptState = await pool.query(
-      `INSERT INTO device_offline_unlock_attempts(device_id, attempts, window_started_at, blocked_until, updated_at)
-       VALUES($1, 1, $2, 0, $3)
-       ON CONFLICT(device_id) DO UPDATE SET
-         attempts = CASE WHEN $2 - device_offline_unlock_attempts.window_started_at >= 900000
-                         THEN 1 ELSE device_offline_unlock_attempts.attempts + 1 END,
-         window_started_at = CASE WHEN $2 - device_offline_unlock_attempts.window_started_at >= 900000
-                                  THEN $2 ELSE device_offline_unlock_attempts.window_started_at END,
-         blocked_until = CASE
-           WHEN device_offline_unlock_attempts.blocked_until > $2 THEN device_offline_unlock_attempts.blocked_until
-           WHEN (CASE WHEN $2 - device_offline_unlock_attempts.window_started_at >= 900000
-                      THEN 1 ELSE device_offline_unlock_attempts.attempts + 1 END) >= 6
-             THEN $2 + 900000 ELSE 0 END,
-         updated_at = $3
-       RETURNING attempts, blocked_until`,
-      [deviceId, attemptNow, now()]
-    );
-    if (Number(attemptState.rows[0]?.blocked_until || 0) > attemptNow) {
-      await audit('DEVICE_OFFLINE_UNLOCK_RATE_LIMITED', 'device', deviceId,
-        'Intentos de autorización offline excedidos; bloqueo temporal aplicado');
-      return res.status(429).json({ error: 'Demasiados intentos. Espera 15 minutos antes de volver a intentarlo.' });
     }
 
     const parts = token.split('.');
@@ -941,7 +958,6 @@ app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
     }
 
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    await client.query('BEGIN');
     const found = await client.query(
       `SELECT a.*, d.device_token, d.status AS device_status
        FROM device_offline_unlocks a
