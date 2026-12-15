@@ -33,6 +33,8 @@ jobs:
           const server = fs.readFileSync('server.js', 'utf8');
           const panel = fs.readFileSync('public/index.html', 'utf8');
           const required = [
+            "app.get('/health'",
+            "app.post('/api/admin/login'",
             'function issueOfflineUnlockToken',
             '/api/device/offline-unlock/redeem',
             'device_offline_unlocks',
