@@ -85,6 +85,7 @@ on:
       - 'scripts/offline-manual-unlock-android.py'
       - 'scripts/offline-unlock-hardening.py'
       - 'scripts/offline-unlock-production-key.py'
+      - 'scripts/offline-unlock-sync-atomic-r7.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
