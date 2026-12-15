@@ -51,26 +51,23 @@ method = '''
 
 '''
 if "fun finishOfflineUnlockSync(" not in prefs:
-    anchor = "    var deviceId: String?\n"
+    anchor = "    var deviceId: String?" + chr(10)
     if prefs.count(anchor) != 1:
         raise SystemExit("No se encontró de forma única el ancla Prefs.deviceId.")
     prefs = prefs.replace(anchor, method + anchor, 1)
 
-old = '''            prefs.lastDeviceStatus = response.deviceStatus
-            prefs.lastContractStatus = if (response.contractActive) "ACTIVE" else "REVIEW_REQUIRED"
-            prefs.pendingOfflineUnlockToken = null
-            prefs.manualUnlockPendingSync = false
-            Log.i(TAG, "Autorización offline sincronizada; contractActive=\${response.contractActive}")
-            Result.success()'''
-new = '''            val contractStatus = if (response.contractActive) "ACTIVE" else "REVIEW_REQUIRED"
+if "prefs.lastDeviceStatus = response.deviceStatus" in worker:
+    start = worker.index("            prefs.lastDeviceStatus = response.deviceStatus")
+    end_marker = "            Result.success()"
+    end = worker.index(end_marker, start) + len(end_marker)
+    replacement = """            val contractStatus = if (response.contractActive) "ACTIVE" else "REVIEW_REQUIRED"
             if (!prefs.finishOfflineUnlockSync(response.deviceStatus, contractStatus)) {
                 Log.e(TAG, "Servidor aceptó la autorización, pero no se pudo confirmar el cierre local; se reintentará idempotentemente.")
                 return Result.retry()
             }
-            Log.i(TAG, "Autorización offline sincronizada y estado local confirmado; contractActive=\${response.contractActive}")
-            Result.success()'''
-if old in worker:
-    worker = worker.replace(old, new, 1)
+            Log.i(TAG, "Autorización offline sincronizada y estado local confirmado.")
+            Result.success()"""
+    worker = worker[:start] + replacement + worker[end:]
 elif "finishOfflineUnlockSync(response.deviceStatus, contractStatus)" not in worker:
     raise SystemExit("No se encontró el bloque de finalización del worker para sustituir.")
 
@@ -88,7 +85,7 @@ gradle_lines[code_matches[0]] = gradle_lines[code_matches[0]].replace("73", "74"
 gradle_lines[name_matches[0]] = gradle_lines[name_matches[0]].replace(
     "1.4.11-offline-unlock-r6-crashsafe", "1.4.11-offline-unlock-r7-atomic-sync", 1
 )
-gradle = "\n".join(gradle_lines) + "\n"
+gradle = chr(10).join(gradle_lines) + chr(10)
 
 prefs_path.write_text(prefs, encoding="utf-8")
 worker_path.write_text(worker, encoding="utf-8")
