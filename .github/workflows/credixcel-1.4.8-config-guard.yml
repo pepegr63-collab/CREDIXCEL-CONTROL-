@@ -578,8 +578,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/offline-unlock-hardening.py "$PROJECT_DIR"
-          grep -q "isOfflineUnlockIdConsumed" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
-          grep -q "completeOfflineUnlock" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          grep -q "consumeOfflineUnlockId" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
           grep -q "consumed_offline_unlock_jtis" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
           grep -q 'p.optString("androidId")==localAndroidId' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
           grep -q "trustedOfflineNow" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
