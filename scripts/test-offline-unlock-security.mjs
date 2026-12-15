@@ -18,6 +18,9 @@ const { privateKey } = crypto.generateKeyPairSync('rsa', {
 const db = new Client({ connectionString: process.env.DATABASE_URL });
 let server;
 let commandSequence = 0;
+const failTriggerName = `test_offline_unlock_fail_${deviceId.replace(/-/g, '')}`;
+const failFunctionName = `test_offline_unlock_fail_fn_${deviceId.replace(/-/g, '')}`;
+let failpointInstalled = false;
 
 async function waitForServer() {
   for (let i = 0; i < 40; i++) {
@@ -41,14 +44,15 @@ async function createCommand(action) {
   return commandId;
 }
 
-async function acknowledge(commandId) {
+async function acknowledge(commandId, expectedStatus = 200) {
   const response = await fetch(`${baseUrl}/api/device/commands/ack`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ deviceId, deviceToken, commandId, success: true, result: 'integration-test-ok' })
   });
   const body = await response.json();
-  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(response.status, expectedStatus, JSON.stringify(body));
+  return body;
 }
 
 async function redeem(token) {
@@ -94,15 +98,61 @@ try {
   );
   await db.query("UPDATE devices SET status='ACTIVE' WHERE id=$1", [deviceId]);
 
-  // An ACTIVE contract permits issuance after a confirmed lock.
+  // Force a failure in the middle of lock finalization. The command, device state,
+  // token issuance, and audit must all roll back together, leaving ACK retryable.
   const lockWithContract = await createCommand('LOCK_DEVICE');
+  await db.query(`
+    CREATE FUNCTION ${failFunctionName}() RETURNS trigger
+    LANGUAGE plpgsql AS $
+    BEGIN
+      IF NEW.device_id = '${deviceId}' THEN
+        RAISE EXCEPTION 'simulated offline token insert failure';
+      END IF;
+      RETURN NEW;
+    END;
+    $;
+  `);
+  await db.query(`
+    CREATE TRIGGER ${failTriggerName}
+    BEFORE INSERT ON device_offline_unlocks
+    FOR EACH ROW EXECUTE FUNCTION ${failFunctionName}()
+  `);
+  failpointInstalled = true;
+
+  await acknowledge(lockWithContract, 500);
+  const rolledBackCommand = await db.query(
+    'SELECT status FROM device_commands WHERE id=$1', [lockWithContract]
+  );
+  const rolledBackDevice = await db.query(
+    'SELECT status FROM devices WHERE id=$1', [deviceId]
+  );
+  const rolledBackToken = await db.query(
+    'SELECT id FROM device_offline_unlocks WHERE device_id=$1 AND lock_command_id=$2',
+    [deviceId, lockWithContract]
+  );
+  assert.equal(rolledBackCommand.rows[0].status, 'PROCESSING',
+    'A failed transaction must leave the command retryable');
+  assert.equal(rolledBackDevice.rows[0].status, 'ACTIVE',
+    'A failed lock transaction must not commit the device state');
+  assert.equal(rolledBackToken.rowCount, 0,
+    'A failed lock transaction must not leave a partial offline token');
+
+  await db.query(`DROP TRIGGER ${failTriggerName} ON device_offline_unlocks`);
+  await db.query(`DROP FUNCTION ${failFunctionName}()`);
+  failpointInstalled = false;
+
+  // Retry after the transient failure must complete all side effects exactly once.
   await acknowledge(lockWithContract);
+  const duplicateAck = await acknowledge(lockWithContract);
+  assert.equal(duplicateAck.idempotent, true, 'A repeated ACK after commit must be idempotent');
   const issued = await db.query(
     "SELECT id, token, status FROM device_offline_unlocks WHERE device_id=$1 AND lock_command_id=$2",
     [deviceId, lockWithContract]
   );
-  assert.equal(issued.rowCount, 1, 'Expected exactly one offline authorization');
+  assert.equal(issued.rowCount, 1, 'Expected exactly one offline authorization after retry');
   assert.equal(issued.rows[0].status, 'ISSUED');
+  const lockState = await db.query('SELECT status FROM devices WHERE id=$1', [deviceId]);
+  assert.equal(lockState.rows[0].status, 'LOCKED');
   const oldToken = issued.rows[0].token;
 
   // A confirmed remote unlock revokes every outstanding authorization.
@@ -126,8 +176,12 @@ try {
   const staleRow = await db.query('SELECT status FROM device_offline_unlocks WHERE id=$1', [issued.rows[0].id]);
   assert.equal(staleRow.rows[0].status, 'REVOKED');
 
-  console.log('PASS: no-contract issuance blocked; remote unlock revokes tokens; stale lock-cycle tokens rejected.');
+  console.log('PASS: ACK transaction rolls back on mid-flight failure; retry completes once; duplicate ACK is idempotent; no-contract issuance blocked; remote unlock revokes tokens; stale lock-cycle tokens rejected.');
 } finally {
+  if (failpointInstalled && db._connected) {
+    await db.query(`DROP TRIGGER IF EXISTS ${'${failTriggerName}'} ON device_offline_unlocks`).catch(() => {});
+    await db.query(`DROP FUNCTION IF EXISTS ${'${failFunctionName}'}()`).catch(() => {});
+  }
   if (server) {
     server.kill('SIGTERM');
     await new Promise(resolve => server.once('exit', resolve));
