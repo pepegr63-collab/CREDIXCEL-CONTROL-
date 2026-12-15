@@ -911,6 +911,10 @@ app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
     }
     await client.query('COMMIT');
 
+    if (blockedUntil > attemptNow) {
+      return res.status(429).json({ error: 'Demasiados intentos. Espera 15 minutos antes de volver a intentarlo.' });
+    }
+
     if (!registeredAndroidId || String(androidId).trim() !== registeredAndroidId) {
       await audit('DEVICE_OFFLINE_UNLOCK_ANDROID_ID_MISMATCH', 'device', deviceId,
         'El Android ID presentado no coincide con el registrado durante el enrolamiento.');
