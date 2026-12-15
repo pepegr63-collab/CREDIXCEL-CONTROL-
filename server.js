@@ -577,97 +577,127 @@ app.post('/api/device/commands/claim', async (req, res, next) => {
 });
 
 app.post('/api/device/commands/ack', async (req, res, next) => {
+  const client = await pool.connect();
   try {
     const { deviceId, deviceToken, commandId, success, result = '' } = req.body || {};
-    const device = await pool.query(
+    const device = await client.query(
       'SELECT id FROM devices WHERE id=$1 AND device_token=$2',
       [deviceId, deviceToken]
     );
-    if (!device.rowCount) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
-
-    const command = await pool.query(
-      'SELECT action, status, result FROM device_commands WHERE id=$1 AND device_id=$2',
-      [commandId, deviceId]
-    );
-    if (!command.rowCount) return res.status(404).json({ error: 'Orden no encontrada.' });
+    if (!device.rowCount) {
+      client.release();
+      return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+    }
 
     const ok = success === true;
     const finalStatus = ok ? 'EXECUTED' : 'FAILED';
     const safeResult = String(result).slice(0, 500);
+    await client.query('BEGIN');
 
-    // An ACK whose response was lost may be safely retried by the device.
+    // Serialize ACK retries. Command status and every resulting side effect commit together.
+    const command = await client.query(
+      'SELECT action, status, result FROM device_commands WHERE id=$1 AND device_id=$2 FOR UPDATE',
+      [commandId, deviceId]
+    );
+    if (!command.rowCount) {
+      await client.query('ROLLBACK');
+      client.release();
+      return res.status(404).json({ error: 'Orden no encontrada.' });
+    }
+
     if (command.rows[0].status !== 'PROCESSING') {
       if (command.rows[0].status === finalStatus && command.rows[0].result === safeResult) {
+        await client.query('COMMIT');
+        client.release();
         return res.json({ acknowledged: true, status: finalStatus, idempotent: true });
       }
+      await client.query('ROLLBACK');
+      client.release();
       return res.status(409).json({ error: 'La orden ya fue finalizada con otro resultado.' });
     }
 
-    await pool.query(
-      'UPDATE device_commands SET status=$1, completed_at=$2, result=$3 WHERE id=$4',
-      [finalStatus, now(), safeResult, commandId]
-    );
-
-    if (ok && command.rows[0].action === 'HIDE_APP') {
-      await pool.query('UPDATE devices SET launcher_hidden=TRUE, updated_at=$1 WHERE id=$2', [now(), deviceId]);
-    }
-    if (ok && command.rows[0].action === 'SHOW_APP') {
-      await pool.query('UPDATE devices SET launcher_hidden=FALSE, updated_at=$1 WHERE id=$2', [now(), deviceId]);
-    }
-
-    if (ok && command.rows[0].action === 'UNLOCK_DEVICE') {
-      // Revalidate the contract at execution time, not only when the admin queued the command.
-      const activeContract = await pool.query(
+    const action = command.rows[0].action;
+    // Validate unlock preconditions before finalizing the command. Any later error rolls
+    // the entire transaction back, leaving PROCESSING so the device can safely retry.
+    if (ok && action === 'UNLOCK_DEVICE') {
+      const activeContract = await client.query(
         "SELECT id FROM contracts WHERE device_id=$1 AND status='ACTIVE' ORDER BY created_at DESC, id DESC LIMIT 1",
         [deviceId]
       );
-      const currentDevice = await pool.query(
-        'SELECT status FROM devices WHERE id=$1',
+      const currentDevice = await client.query(
+        'SELECT status FROM devices WHERE id=$1 FOR UPDATE',
         [deviceId]
       );
       if (!activeContract.rowCount || !currentDevice.rowCount || currentDevice.rows[0].status !== 'LOCKED') {
         const reason = !activeContract.rowCount
           ? 'Contrato ya no está ACTIVE; liberación rechazada.'
           : 'El dispositivo ya no está confirmado como LOCKED; liberación rechazada.';
-        await pool.query(
+        await client.query(
           "UPDATE device_commands SET status='FAILED', completed_at=$1, result=$2 WHERE id=$3",
           [now(), reason, commandId]
         );
-        await audit('DEVICE_UNLOCK_REJECTED', 'device', deviceId, reason);
+        await client.query(
+          'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+          [id(), 'DEVICE_UNLOCK_REJECTED', 'device', deviceId, reason, now()]
+        );
+        await client.query('COMMIT');
+        client.release();
         return res.status(409).json({ error: reason });
       }
     }
 
-    if (ok && command.rows[0].action === 'LOCK_DEVICE') {
-      await pool.query(
+    await client.query(
+      'UPDATE device_commands SET status=$1, completed_at=$2, result=$3 WHERE id=$4',
+      [finalStatus, now(), safeResult, commandId]
+    );
+
+    if (ok && action === 'HIDE_APP') {
+      await client.query('UPDATE devices SET launcher_hidden=TRUE, updated_at=$1 WHERE id=$2', [now(), deviceId]);
+    }
+    if (ok && action === 'SHOW_APP') {
+      await client.query('UPDATE devices SET launcher_hidden=FALSE, updated_at=$1 WHERE id=$2', [now(), deviceId]);
+    }
+
+    if (ok && action === 'LOCK_DEVICE') {
+      await client.query(
         "UPDATE devices SET status='LOCKED', message='Pantalla administrativa CREDIXCEL confirmada por el dispositivo', updated_at=$1 WHERE id=$2",
         [now(), deviceId]
       );
-      await audit('DEVICE_LOCKED_REMOTE', 'device', deviceId, commandId);
-      // A new confirmed lock supersedes every older unused offline authorization.
-      const revoked = await pool.query(
+      await client.query(
+        'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+        [id(), 'DEVICE_LOCKED_REMOTE', 'device', deviceId, commandId, now()]
+      );
+      const revoked = await client.query(
         "UPDATE device_offline_unlocks SET status='REVOKED', sync_result='SUPERSEDED_BY_NEW_LOCK' WHERE device_id=$1 AND status='ISSUED'",
         [deviceId]
       );
       if (revoked.rowCount) {
-        await audit('DEVICE_OFFLINE_UNLOCK_REVOKED', 'device', deviceId,
-          JSON.stringify({ reason: 'SUPERSEDED_BY_NEW_LOCK', count: revoked.rowCount, lockCommandId: commandId }));
+        await client.query(
+          'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+          [id(), 'DEVICE_OFFLINE_UNLOCK_REVOKED', 'device', deviceId,
+            JSON.stringify({ reason: 'SUPERSEDED_BY_NEW_LOCK', count: revoked.rowCount, lockCommandId: commandId }), now()]
+        );
       }
 
-      // Issue an offline authorization only while an ACTIVE contract is associated with this device.
-      const activeContract = await pool.query(
+      const activeContract = await client.query(
         "SELECT id FROM contracts WHERE device_id=$1 AND status='ACTIVE' ORDER BY created_at DESC, id DESC LIMIT 1",
         [deviceId]
       );
-      const registeredDevice = await pool.query('SELECT android_id FROM devices WHERE id=$1', [deviceId]);
+      const registeredDevice = await client.query(
+        'SELECT android_id FROM devices WHERE id=$1 FOR UPDATE',
+        [deviceId]
+      );
       if (!activeContract.rowCount) {
-        await audit('DEVICE_OFFLINE_UNLOCK_NOT_ISSUED', 'device', deviceId,
-          'No existe un contrato ACTIVE asociado al equipo al confirmar el bloqueo.');
+        await client.query(
+          'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+          [id(), 'DEVICE_OFFLINE_UNLOCK_NOT_ISSUED', 'device', deviceId,
+            'No existe un contrato ACTIVE asociado al equipo al confirmar el bloqueo.', now()]
+        );
       } else {
         const authorization = issueOfflineUnlockToken(deviceId, commandId, registeredDevice.rows[0]?.android_id);
         if (authorization) {
           const tokenHash = crypto.createHash('sha256').update(authorization.token).digest('hex');
-          const insertedAuthorization = await pool.query(
+          const insertedAuthorization = await client.query(
             `INSERT INTO device_offline_unlocks
                (id,device_id,lock_command_id,token_id,token,token_hash,status,created_at)
              VALUES($1,$2,$3,$4,$5,$6,'ISSUED',$7)
@@ -676,37 +706,64 @@ app.post('/api/device/commands/ack', async (req, res, next) => {
             [id(), deviceId, commandId, authorization.payload.jti, authorization.token, tokenHash, now()]
           );
           if (insertedAuthorization.rowCount) {
-            await audit('DEVICE_OFFLINE_UNLOCK_ISSUED', 'device', deviceId, commandId);
+            await client.query(
+              'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+              [id(), 'DEVICE_OFFLINE_UNLOCK_ISSUED', 'device', deviceId, commandId, now()]
+            );
           } else {
-            await audit('DEVICE_OFFLINE_UNLOCK_DUPLICATE_SUPPRESSED', 'device', deviceId, commandId);
+            await client.query(
+              'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+              [id(), 'DEVICE_OFFLINE_UNLOCK_DUPLICATE_SUPPRESSED', 'device', deviceId, commandId, now()]
+            );
           }
         } else {
-          await audit('DEVICE_OFFLINE_UNLOCK_NOT_ISSUED', 'device', deviceId,
-            'Falta OFFLINE_UNLOCK_PRIVATE_KEY_PEM o Android ID registrado; no se emitió autorización.');
+          await client.query(
+            'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+            [id(), 'DEVICE_OFFLINE_UNLOCK_NOT_ISSUED', 'device', deviceId,
+              'Falta OFFLINE_UNLOCK_PRIVATE_KEY_PEM o Android ID registrado; no se emitió autorización.', now()]
+          );
         }
       }
-    } else if (ok && command.rows[0].action === 'UNLOCK_DEVICE') {
-      await pool.query(
+    } else if (ok && action === 'UNLOCK_DEVICE') {
+      await client.query(
         "UPDATE devices SET status='ACTIVE', message='Liberación administrativa CREDIXCEL confirmada por el dispositivo', updated_at=$1 WHERE id=$2",
         [now(), deviceId]
       );
-      const revoked = await pool.query(
+      const revoked = await client.query(
         "UPDATE device_offline_unlocks SET status='REVOKED', sync_result='REVOKED_BY_REMOTE_UNLOCK' WHERE device_id=$1 AND status='ISSUED'",
         [deviceId]
       );
-      await audit('DEVICE_UNLOCKED_REMOTE', 'device', deviceId, commandId);
+      await client.query(
+        'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+        [id(), 'DEVICE_UNLOCKED_REMOTE', 'device', deviceId, commandId, now()]
+      );
       if (revoked.rowCount) {
-        await audit('DEVICE_OFFLINE_UNLOCK_REVOKED', 'device', deviceId,
-          JSON.stringify({ reason: 'REVOKED_BY_REMOTE_UNLOCK', count: revoked.rowCount, unlockCommandId: commandId }));
+        await client.query(
+          'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+          [id(), 'DEVICE_OFFLINE_UNLOCK_REVOKED', 'device', deviceId,
+            JSON.stringify({ reason: 'REVOKED_BY_REMOTE_UNLOCK', count: revoked.rowCount, unlockCommandId: commandId }), now()]
+        );
       }
-    } else if (ok && command.rows[0].action === 'PING') {
-      // PING only proves FCM delivery + authenticated claim/ACK. It never changes device state.
-      await audit('DEVICE_PING_ACKNOWLEDGED', 'device', deviceId, commandId);
+    } else if (ok && action === 'PING') {
+      await client.query(
+        'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+        [id(), 'DEVICE_PING_ACKNOWLEDGED', 'device', deviceId, commandId, now()]
+      );
     } else if (!ok) {
-      await audit('DEVICE_COMMAND_FAILED', 'device', deviceId, safeResult);
+      await client.query(
+        'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+        [id(), 'DEVICE_COMMAND_FAILED', 'device', deviceId, safeResult, now()]
+      );
     }
+
+    await client.query('COMMIT');
+    client.release();
     res.json({ acknowledged: true, status: finalStatus });
-  } catch (e) { next(e); }
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    client.release();
+    next(e);
+  }
 });
 
 app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
