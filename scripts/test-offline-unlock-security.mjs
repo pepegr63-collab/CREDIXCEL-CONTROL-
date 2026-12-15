@@ -115,11 +115,19 @@ try {
 
   // Simulate lockout expiry, then verify a valid password clears the failure state.
   await db.query(
-    'UPDATE device_config_password_attempts SET attempts=0, window_started_at=$1, blocked_until=0 WHERE device_id=$2',
-    [Date.now(), deviceId]
+    'UPDATE device_config_password_attempts SET attempts=5, window_started_at=$1, blocked_until=$2 WHERE device_id=$3',
+    [Date.now() - 16 * 60 * 1000, Date.now() - 1, deviceId]
   );
   const postExpiryFailure = await verifyConfigPassword('WrongPassword-after-expiry');
-  assert.equal(postExpiryFailure.status, 403, 'A new attempt should be accepted after lockout expiry');
+  assert.equal(postExpiryFailure.status, 403, 'A new attempt should be accepted after the 15-minute window expires');
+  const expiredThrottle = await db.query(
+    'SELECT attempts, blocked_until FROM device_config_password_attempts WHERE device_id=$1',
+    [deviceId]
+  );
+  assert.equal(Number(expiredThrottle.rows[0].attempts), 1,
+    'Expired lockout must begin a fresh attempt window rather than preserving the old failure count');
+  assert.equal(Number(expiredThrottle.rows[0].blocked_until), 0,
+    'Expired lockout must be cleared when the next attempt is processed');
   const acceptedConfigPassword = await verifyConfigPassword(configPassword);
   assert.equal(acceptedConfigPassword.status, 200, 'The correct config password should be accepted after lockout expiry');
   const clearedConfigThrottle = await db.query(
