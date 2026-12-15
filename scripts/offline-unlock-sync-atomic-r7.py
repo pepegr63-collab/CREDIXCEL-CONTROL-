@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Make offline-unlock server-sync completion crash-safe in generated Android source."""
 from pathlib import Path
-import re
 import sys
 
 if len(sys.argv) != 2:
@@ -61,14 +60,14 @@ old = '''            prefs.lastDeviceStatus = response.deviceStatus
             prefs.lastContractStatus = if (response.contractActive) "ACTIVE" else "REVIEW_REQUIRED"
             prefs.pendingOfflineUnlockToken = null
             prefs.manualUnlockPendingSync = false
-            Log.i(TAG, "Autorización offline sincronizada; contractActive=${response.contractActive}")
+            Log.i(TAG, "Autorización offline sincronizada; contractActive=\${response.contractActive}")
             Result.success()'''
 new = '''            val contractStatus = if (response.contractActive) "ACTIVE" else "REVIEW_REQUIRED"
             if (!prefs.finishOfflineUnlockSync(response.deviceStatus, contractStatus)) {
                 Log.e(TAG, "Servidor aceptó la autorización, pero no se pudo confirmar el cierre local; se reintentará idempotentemente.")
                 return Result.retry()
             }
-            Log.i(TAG, "Autorización offline sincronizada y estado local confirmado; contractActive=${response.contractActive}")
+            Log.i(TAG, "Autorización offline sincronizada y estado local confirmado; contractActive=\${response.contractActive}")
             Result.success()'''
 if old in worker:
     worker = worker.replace(old, new, 1)
@@ -80,39 +79,16 @@ if "prefs.pendingOfflineUnlockToken = null" in worker or "prefs.manualUnlockPend
 if "finishOfflineUnlockSync(response.deviceStatus, contractStatus)" not in worker:
     raise SystemExit("No se instaló el cierre atómico en el worker.")
 
-gradle, c1 = re.subn(r'(?m)^([ \t]*versionCode[ \t]*=[ \t]*)73[ \t]*
-if c1 != 1 or c2 != 1:
-    raise SystemExit(f"Versión base inesperada: versionCode={c1}, versionName={c2}")
-
-prefs_path.write_text(prefs, encoding="utf-8")
-worker_path.write_text(worker, encoding="utf-8")
-gradle_path.write_text(gradle, encoding="utf-8")
-print("PASS: token removal and pending-sync reset are one credential-store commit.")
-print("PASS: direct-boot pending marker is cleared before final credential commit.")
-print("PASS: failed local commit preserves token/pending state and restores boot marker.")
-print("PASS: worker retries the same idempotent redemption if local finalization fails.")
-print("PASS: versionCode=74 versionName=1.4.11-offline-unlock-r7-atomic-sync")
-, r'\g<1>74', gradle, count=1)
-gradle, c2 = re.subn(
-    r'(?m)^([ \t]*versionName[ \t]*=[ \t]*)"1\.4\.11-offline-unlock-r6-crashsafe"[ \t]*
-if c1 != 1 or c2 != 1:
-    raise SystemExit(f"Versión base inesperada: versionCode={c1}, versionName={c2}")
-
-prefs_path.write_text(prefs, encoding="utf-8")
-worker_path.write_text(worker, encoding="utf-8")
-gradle_path.write_text(gradle, encoding="utf-8")
-print("PASS: token removal and pending-sync reset are one credential-store commit.")
-print("PASS: direct-boot pending marker is cleared before final credential commit.")
-print("PASS: failed local commit preserves token/pending state and restores boot marker.")
-print("PASS: worker retries the same idempotent redemption if local finalization fails.")
-print("PASS: versionCode=74 versionName=1.4.11-offline-unlock-r7-atomic-sync")
-,
-    r'\g<1>"1.4.11-offline-unlock-r7-atomic-sync"',
-    gradle,
-    count=1,
+gradle_lines = gradle.splitlines()
+code_matches = [i for i, line in enumerate(gradle_lines) if line.strip() == "versionCode = 73"]
+name_matches = [i for i, line in enumerate(gradle_lines) if line.strip() == 'versionName = "1.4.11-offline-unlock-r6-crashsafe"']
+if len(code_matches) != 1 or len(name_matches) != 1:
+    raise SystemExit(f"Versión base inesperada: versionCode={len(code_matches)}, versionName={len(name_matches)}")
+gradle_lines[code_matches[0]] = gradle_lines[code_matches[0]].replace("73", "74", 1)
+gradle_lines[name_matches[0]] = gradle_lines[name_matches[0]].replace(
+    "1.4.11-offline-unlock-r6-crashsafe", "1.4.11-offline-unlock-r7-atomic-sync", 1
 )
-if c1 != 1 or c2 != 1:
-    raise SystemExit(f"Versión base inesperada: versionCode={c1}, versionName={c2}")
+gradle = "\n".join(gradle_lines) + "\n"
 
 prefs_path.write_text(prefs, encoding="utf-8")
 worker_path.write_text(worker, encoding="utf-8")
