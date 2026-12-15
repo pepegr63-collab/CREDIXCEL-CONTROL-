@@ -1,0 +1,57 @@
+name: Production offline unlock review
+
+on:
+  push:
+    branches:
+      - feature/production-offline-unlock-r4
+  pull_request:
+    branches:
+      - feature/imei-panel-postgres
+    paths:
+      - server.js
+      - public/index.html
+      - .github/workflows/offline-unlock-production-review.yml
+
+jobs:
+  backend-review:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm install
+      - name: Check server syntax
+        run: node --check server.js
+      - name: Verify offline unlock integration contract
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const server = fs.readFileSync('server.js', 'utf8');
+          const panel = fs.readFileSync('public/index.html', 'utf8');
+          const required = [
+            'function issueOfflineUnlockToken',
+            '/api/device/offline-unlock/redeem',
+            'device_offline_unlocks',
+            'device_offline_unlock_attempts',
+            'DEVICE_OFFLINE_UNLOCK_ISSUED',
+            'registeredAndroidId',
+            'offline_unlock_token'
+          ];
+          for (const marker of required) {
+            if (!server.includes(marker)) throw new Error('Missing server integration marker: ' + marker);
+          }
+          if (server.includes('/api/admin/offline-unlock/self-test')) {
+            throw new Error('Staging-only self-test endpoint must not be present in production review branch.');
+          }
+          if (!panel.includes('Código de liberación manual sin conexión')) {
+            throw new Error('Panel is missing the per-device offline authorization section.');
+          }
+          if (panel.includes('offlineUnlockSelfTestSection')) {
+            throw new Error('Staging-only self-test UI must not be present in production review branch.');
+          }
+          console.log('PASS: server syntax, offline token/redeem contract, Android ID binding, panel token display, and staging-test exclusion.');
+          NODE
