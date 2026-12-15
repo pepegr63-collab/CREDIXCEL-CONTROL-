@@ -15,6 +15,25 @@ on:
 jobs:
   backend-review:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: credixcel_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d credixcel_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/credixcel_test
+      DATABASE_SSL: "false"
+      ADMIN_SECRET: ci-test-secret-not-for-production
+      ADMIN_PASSWORD: ci-test-password-not-for-production
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,6 +45,59 @@ jobs:
         run: npm install
       - name: Check server syntax
         run: node --check server.js
+      - name: Smoke-test startup and PostgreSQL migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          node server.js > /tmp/credixcel-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/health > /tmp/credixcel-health.json; then
+              break
+            fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              cat /tmp/credixcel-server.log
+              exit 1
+            fi
+            sleep 1
+          done
+          grep -q '"ok":true' /tmp/credixcel-health.json
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            required_table TEXT;
+          BEGIN
+            FOREACH required_table IN ARRAY ARRAY[
+              'devices',
+              'device_commands',
+              'device_recovery_codes',
+              'device_offline_unlocks',
+              'device_offline_unlock_attempts',
+              'contracts',
+              'audit',
+              'global_settings'
+            ] LOOP
+              IF to_regclass('public.' || required_table) IS NULL THEN
+                RAISE EXCEPTION 'Missing required table: %', required_table;
+              END IF;
+            END LOOP;
+            IF NOT EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema='public' AND table_name='devices' AND column_name='android_id'
+            ) THEN
+              RAISE EXCEPTION 'devices.android_id migration missing';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema='public' AND table_name='devices' AND column_name='config_password_hash'
+            ) THEN
+              RAISE EXCEPTION 'devices.config_password_hash migration missing';
+            END IF;
+          END $$;
+          SQL
+          echo "PASS: server started, health endpoint responded, and PostgreSQL schema migrations completed."
+          cat /tmp/credixcel-server.log
       - name: Verify offline unlock integration contract
         run: |
           node --input-type=module <<'NODE'
