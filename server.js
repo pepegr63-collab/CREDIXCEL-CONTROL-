@@ -73,12 +73,13 @@ function validImei(value) {
 
 // Offline manual-unlock authorizations are signed by a server-only RSA private key.
 // The corresponding public key is embedded in Android; never store the private key in the APK.
-function issueOfflineUnlockToken(deviceId, lockCommandId) {
+function issueOfflineUnlockToken(deviceId, lockCommandId, androidId) {
   const privatePem = process.env.OFFLINE_UNLOCK_PRIVATE_KEY_PEM;
-  if (!privatePem) return null;
+  const boundAndroidId = String(androidId || '').trim();
+  if (!privatePem || !boundAndroidId) return null;
   const payload = {
     v: 1, iss: 'CREDIXCEL-Control', aud: 'CREDIXCEL-Android',
-    jti: id(), deviceId, lockCommandId, issuedAt: Date.now()
+    jti: id(), deviceId, lockCommandId, androidId: boundAndroidId, issuedAt: Date.now()
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const signature = crypto.sign('RSA-SHA256', Buffer.from(encoded), privatePem).toString('base64url');
@@ -306,7 +307,7 @@ app.post('/api/admin/offline-unlock/self-test', admin, async (req, res, next) =>
     );
     await client.query('COMMIT');
 
-    const authorization = issueOfflineUnlockToken(deviceId, commandId);
+    const authorization = issueOfflineUnlockToken(deviceId, commandId, androidId);
     if (!authorization) throw new Error('Token signing failed.');
     const tokenHash = crypto.createHash('sha256').update(authorization.token).digest('hex');
     await pool.query(
@@ -332,7 +333,7 @@ app.post('/api/admin/offline-unlock/self-test', admin, async (req, res, next) =>
       wrongDeviceRejected: wrongDevice.status === 401,
       firstUseAccepted: first.status === 200 && first.body.accepted === true && first.body.contractActive === true,
       sameDeviceRetryIdempotent: retry.status === 200 && retry.body.accepted === true && retry.body.idempotent === true,
-      differentAndroidRejected: replay.status === 409
+      differentAndroidRejected: replay.status === 403
     };
     await audit('OFFLINE_UNLOCK_SYNTHETIC_SELF_TEST', 'test', fixture, JSON.stringify(checks));
     res.status(Object.values(checks).every(Boolean) ? 200 : 500).json({
@@ -738,17 +739,23 @@ app.post('/api/device/commands/ack', async (req, res, next) => {
       );
       await audit('DEVICE_LOCKED_REMOTE', 'device', deviceId, commandId);
       // Issue one signed, device- and lock-specific offline authorization only after Android confirms LOCK.
-      const authorization = issueOfflineUnlockToken(deviceId, commandId);
+      const registeredDevice = await pool.query('SELECT android_id FROM devices WHERE id=$1', [deviceId]);
+      const authorization = issueOfflineUnlockToken(deviceId, commandId, registeredDevice.rows[0]?.android_id);
       if (authorization) {
         const tokenHash = crypto.createHash('sha256').update(authorization.token).digest('hex');
-        await pool.query(
+        const insertedAuthorization = await pool.query(
           `INSERT INTO device_offline_unlocks
              (id,device_id,lock_command_id,token_id,token,token_hash,status,created_at)
            VALUES($1,$2,$3,$4,$5,$6,'ISSUED',$7)
-           ON CONFLICT(lock_command_id) DO NOTHING`,
+           ON CONFLICT(lock_command_id) DO NOTHING
+           RETURNING id`,
           [id(), deviceId, commandId, authorization.payload.jti, authorization.token, tokenHash, now()]
         );
-        await audit('DEVICE_OFFLINE_UNLOCK_ISSUED', 'device', deviceId, commandId);
+        if (insertedAuthorization.rowCount) {
+          await audit('DEVICE_OFFLINE_UNLOCK_ISSUED', 'device', deviceId, commandId);
+        } else {
+          await audit('DEVICE_OFFLINE_UNLOCK_DUPLICATE_SUPPRESSED', 'device', deviceId, commandId);
+        }
       } else {
         await audit('DEVICE_OFFLINE_UNLOCK_NOT_ISSUED', 'device', deviceId, 'Falta OFFLINE_UNLOCK_PRIVATE_KEY_PEM; no se emitió autorización.');
       }
@@ -779,10 +786,16 @@ app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
 
     // Authenticate the physical device before accepting or counting an authorization attempt.
     const deviceAuth = await pool.query(
-      'SELECT id FROM devices WHERE id=$1 AND device_token=$2',
+      'SELECT id, android_id FROM devices WHERE id=$1 AND device_token=$2',
       [deviceId, deviceToken]
     );
     if (!deviceAuth.rowCount) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+    const registeredAndroidId = String(deviceAuth.rows[0].android_id || '').trim();
+    if (!registeredAndroidId || String(androidId).trim() !== registeredAndroidId) {
+      await audit('DEVICE_OFFLINE_UNLOCK_ANDROID_ID_MISMATCH', 'device', deviceId,
+        'El Android ID presentado no coincide con el registrado durante el enrolamiento.');
+      return res.status(403).json({ error: 'La autorización debe sincronizarse desde el Android ID enrolado originalmente.' });
+    }
 
     // Persistent, atomic per-device throttle: 5 attempts per 15-minute window.
     const attemptNow = Date.now();
@@ -797,7 +810,7 @@ app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
          blocked_until = CASE
            WHEN device_offline_unlock_attempts.blocked_until > $2 THEN device_offline_unlock_attempts.blocked_until
            WHEN (CASE WHEN $2 - device_offline_unlock_attempts.window_started_at >= 900000
-                      THEN 1 ELSE device_offline_unlock_attempts.attempts + 1 END) >= 5
+                      THEN 1 ELSE device_offline_unlock_attempts.attempts + 1 END) >= 6
              THEN $2 + 900000 ELSE 0 END,
          updated_at = $3
        RETURNING attempts, blocked_until`,
@@ -843,7 +856,9 @@ app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
         payload.v !== 1 || payload.iss !== 'CREDIXCEL-Control' ||
         payload.aud !== 'CREDIXCEL-Android' || payload.deviceId !== deviceId ||
         typeof payload.lockCommandId !== 'string' || !payload.lockCommandId ||
-        typeof payload.jti !== 'string' || !payload.jti) {
+        typeof payload.jti !== 'string' || !payload.jti ||
+        typeof payload.androidId !== 'string' || payload.androidId !== registeredAndroidId ||
+        payload.androidId !== String(androidId).trim()) {
       return res.status(401).json({ error: 'La autorización no corresponde a este equipo o tiene datos inválidos.' });
     }
 
