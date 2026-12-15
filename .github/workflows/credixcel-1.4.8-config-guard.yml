@@ -40,6 +40,7 @@ on:
       - feature/1.4.10-restricted-connectivity
       - feature/offline-manual-unlock
       - feature/offline-unlock-hardening-r1
+      - feature/offline-unlock-production-key-r5
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -83,6 +84,8 @@ on:
       - 'public/index.html'
       - 'scripts/offline-manual-unlock-android.py'
       - 'scripts/offline-unlock-hardening.py'
+      - 'scripts/offline-unlock-production-key.py'
+      - 'scripts/offline-unlock-sync-atomic-r7.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
@@ -583,6 +586,53 @@ jobs:
           grep -q 'versionCode = 71' "$PROJECT_DIR/android/app/build.gradle.kts"
           grep -q '1.4.11-offline-unlock-r4' "$PROJECT_DIR/android/app/build.gradle.kts"
 
+      - name: Bind Android verifier to production-only RSA key (1.4.11-r5)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/offline-unlock-production-key.py "$PROJECT_DIR"
+          grep -q 'versionCode = 72' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r5-prodkey' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '697dac677d1da877968b0fd21286c2a7586ff8d0e68df41071a172d271f2d024' <(python3 - "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt" <<'PY'
+          from pathlib import Path
+          import base64, hashlib, re, sys
+          source = Path(sys.argv[1]).read_text()
+          match = re.search(r'Base64.decode\("([A-Za-z0-9+/=]+)"', source)
+          if not match:
+              raise SystemExit("No se encontró clave pública embebida.")
+          print(hashlib.sha256(base64.b64decode(match.group(1))).hexdigest())
+          PY
+          )
+
+      # Same-token retries are idempotent while server synchronization is pending.
+      - name: Fix offline authorization lifetime and crash-safe JTI commit (1.4.11-r6)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/offline-unlock-crashsafe-r6.py "$PROJECT_DIR"
+          MAIN="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          PREFS="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          ! grep -Fq 'now-issued<=30L*60L*1000L' "$MAIN"
+          grep -q 'completeOfflineUnlock(jti, raw)' "$MAIN"
+          grep -q 'isOfflineUnlockIdConsumed' "$PREFS"
+          grep -q 'offline_unlock_in_progress' "$PREFS"
+          grep -q 'versionCode = 73' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r6-crashsafe' "$PROJECT_DIR/android/app/build.gradle.kts"
+
+      - name: Make offline unlock sync finalization atomic (1.4.11-r7)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/offline-unlock-sync-atomic-r7.py "$PROJECT_DIR"
+          PREFS="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          WORKER="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/OfflineUnlockSync.kt"
+          grep -q 'fun finishOfflineUnlockSync(deviceStatus: String?, contractStatus: String?)' "$PREFS"
+          grep -q 'finishOfflineUnlockSync(response.deviceStatus, contractStatus)' "$WORKER"
+          ! grep -Fq 'prefs.pendingOfflineUnlockToken = null' "$WORKER"
+          ! grep -Fq 'prefs.manualUnlockPendingSync = false' "$WORKER"
+          grep -q 'versionCode = 74' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r7-atomic-sync' "$PROJECT_DIR/android/app/build.gradle.kts"
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -634,18 +684,24 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='71' versionName='1\\.4\\.11-offline-unlock-r4'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='74' versionName='1\\.4\\.11-offline-unlock-r7-atomic-sync'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
+          PROD_PUB='MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqI1GhvHW7gabxG0HskRuWJJjc9UhNtBy+6YqQRutix0H8yecN3UEBJOFapvdf+I6skBAdHdEG65j1iSxbKaTnuGnqmplkxN1Maty4B4USUTPOHfhFDO0eapHEZIACHy1108PLPdCBoxLdbqhCC70iMaBTc2mVyKqu0rpj+9GxPkIAvmi8cIV7fiSP/gSZKOUHzlhxTO4Cd4t8sxMjdoBS7RqT4C75mvU0IFHsdQta1cOQQrJi7V5sxq9KpEeumYqDsQ/b7r60OUdkSE7Rficd0iAQ8A3LNNl+xll/XjE6P6ccRP2k3xcvrAEIWZ+oLr7s37SWAv2+fDECp06qOWRLQIDAQAB'
+          DEX_DIR="$RUNNER_TEMP/credixcel-dex"
+          mkdir -p "$DEX_DIR"
+          unzip -Z1 "$APK" | grep -E '^classes([0-9]+)?[.]dex$' > "$DEX_DIR/list.txt"
+          test -s "$DEX_DIR/list.txt"
+          KEY_FOUND=false
+          while IFS= read -r ENTRY; do
+            DEX="$DEX_DIR/$(basename "$ENTRY")"
+            unzip -p "$APK" "$ENTRY" > "$DEX"
+            if grep -aFq "$PROD_PUB" "$DEX"; then KEY_FOUND=true; break; fi
+          done < "$DEX_DIR/list.txt"
+          test "$KEY_FOUND" = true
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.11-offline-unlock-r4
+          name: CREDIXCEL-Control-1.4.11-offline-unlock-r7-atomic-sync
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
-
-# Rebuild after correcting the ComponentName import in fixed27.
-
-# r10 build source pinned to the isolated Lock Task guard branch.
-
-# r11 keeps the managed HOME alias available through failed Lock Task recovery.
