@@ -39,6 +39,7 @@ on:
       - fix/1.4.9-boot-fast-lock-r17
       - feature/1.4.10-restricted-connectivity
       - feature/offline-manual-unlock
+      - feature/offline-unlock-hardening-r1
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -81,6 +82,7 @@ on:
       - 'server.js'
       - 'public/index.html'
       - 'scripts/offline-manual-unlock-android.py'
+      - 'scripts/offline-unlock-hardening.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
@@ -569,6 +571,18 @@ jobs:
           grep -q "releaseFinancingProtection(this)" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
           grep -Fq "30L*60L*1000L" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
 
+      - name: Harden offline authorization replay, device binding, and clock rollback (1.4.11-r4)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/offline-unlock-hardening.py "$PROJECT_DIR"
+          grep -q "consumeOfflineUnlockId" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          grep -q "consumed_offline_unlock_jtis" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          grep -q 'p.optString("androidId")==localAndroidId' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          grep -q "trustedOfflineNow" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          grep -q 'versionCode = 71' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r4' "$PROJECT_DIR/android/app/build.gradle.kts"
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -589,8 +603,13 @@ jobs:
           path: ${{ runner.temp }}/credixcel-locktask-source.tar.gz
           if-no-files-found: warn
 
-      - name: Validate backend syntax
-        run: node --check "$PROJECT_DIR/server/src/server.js"
+      - name: Validate backend syntax and offline authorization guards
+        run: |
+          node --check server.js
+          node --check "$PROJECT_DIR/server/src/server.js"
+          grep -q 'androidId: boundAndroidId' server.js
+          grep -q 'registeredAndroidId' server.js
+          grep -q 'DEVICE_OFFLINE_UNLOCK_ANDROID_ID_MISMATCH' server.js
 
       - name: Build signed Android Release APK
         shell: bash
@@ -615,13 +634,13 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='70' versionName='1\\.4\\.11-offline-unlock-r3'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='71' versionName='1\\.4\\.11-offline-unlock-r4'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.11-offline-unlock-r3
+          name: CREDIXCEL-Control-1.4.11-offline-unlock-r4
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
