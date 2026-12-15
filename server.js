@@ -958,6 +958,7 @@ app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
     }
 
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    await client.query('BEGIN');
     const found = await client.query(
       `SELECT a.*, d.device_token, d.status AS device_status
        FROM device_offline_unlocks a
