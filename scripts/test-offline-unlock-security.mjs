@@ -176,7 +176,99 @@ try {
   const staleRow = await db.query('SELECT status FROM device_offline_unlocks WHERE id=$1', [issued.rows[0].id]);
   assert.equal(staleRow.rows[0].status, 'REVOKED');
 
-  console.log('PASS: ACK transaction rolls back on mid-flight failure; retry completes once; duplicate ACK is idempotent; no-contract issuance blocked; remote unlock revokes tokens; stale lock-cycle tokens rejected.');
+
+  // Exercise cryptographic rejection before a valid manual redemption.
+  const currentAuthorization = await db.query(
+    "SELECT id, token, status FROM device_offline_unlocks WHERE device_id=$1 AND lock_command_id=$2",
+    [deviceId, newerLock]
+  );
+  assert.equal(currentAuthorization.rowCount, 1, 'Expected one authorization for the latest confirmed lock');
+  assert.equal(currentAuthorization.rows[0].status, 'ISSUED');
+  const currentToken = currentAuthorization.rows[0].token;
+  const [encodedPayload, encodedSignature] = currentToken.split('.');
+  const tamperedSignature = encodedSignature[0] === 'A'
+    ? 'B' + encodedSignature.slice(1)
+    : 'A' + encodedSignature.slice(1);
+  const invalidSignatureResponse = await redeem(encodedPayload + '.' + tamperedSignature);
+  assert.equal(invalidSignatureResponse.status, 401, 'A token with a modified RSA signature must be rejected');
+
+  const tamperedPayload = Buffer.from(JSON.stringify({
+    ...JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8')),
+    deviceId: crypto.randomUUID()
+  })).toString('base64url');
+  const tamperedPayloadResponse = await redeem(tamperedPayload + '.' + encodedSignature);
+  assert.equal(tamperedPayloadResponse.status, 401, 'A payload modified without a matching signature must be rejected');
+
+  // A different Android ID is rejected before token consumption.
+  const wrongAndroidResponse = await fetch(`${baseUrl}/api/device/offline-unlock/redeem`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ deviceId, deviceToken, token: currentToken, androidId: androidId + '-other' })
+  });
+  assert.equal(wrongAndroidResponse.status, 403, 'A request from a different enrolled Android ID must be rejected');
+  const stillIssued = await db.query('SELECT status FROM device_offline_unlocks WHERE id=$1', [currentAuthorization.rows[0].id]);
+  assert.equal(stillIssued.rows[0].status, 'ISSUED', 'Rejected identity/signature attempts must not consume the authorization');
+
+  // Reset the test throttle window, then race two identical retries. Row locking must
+  // serialize them: one consumes the token and the other receives the idempotent result.
+  await db.query(
+    'UPDATE device_offline_unlock_attempts SET attempts=0, window_started_at=$1, blocked_until=0 WHERE device_id=$2',
+    [Date.now(), deviceId]
+  );
+  const concurrent = await Promise.all([redeem(currentToken), redeem(currentToken)]);
+  const concurrentBodies = await Promise.all(concurrent.map(response => response.json()));
+  assert.ok(concurrent.every(response => response.status === 200),
+    'Concurrent same-device redemption requests should both resolve successfully');
+  assert.equal(concurrentBodies.filter(body => body.idempotent === true).length, 1,
+    'Exactly one concurrent request should be handled as an idempotent retry');
+  const consumed = await db.query(
+    'SELECT status, consumed_android_id FROM device_offline_unlocks WHERE id=$1',
+    [currentAuthorization.rows[0].id]
+  );
+  assert.equal(consumed.rows[0].status, 'CONSUMED');
+  assert.equal(consumed.rows[0].consumed_android_id, androidId);
+  const confirmedAudits = await db.query(
+    "SELECT id FROM audit WHERE entity_id=$1 AND action='DEVICE_OFFLINE_UNLOCK_CONFIRMED'",
+    [deviceId]
+  );
+  assert.equal(confirmedAudits.rowCount, 1, 'Concurrent retries must create only one confirmation audit');
+  const activeDevice = await db.query('SELECT status FROM devices WHERE id=$1', [deviceId]);
+  assert.equal(activeDevice.rows[0].status, 'ACTIVE', 'A valid authorization with an ACTIVE contract must activate the device');
+
+  // A later retry remains idempotent for the same enrolled Android ID.
+  const repeated = await redeem(currentToken);
+  const repeatedBody = await repeated.json();
+  assert.equal(repeated.status, 200);
+  assert.equal(repeatedBody.idempotent, true);
+
+  // Six failures inside one 15-minute window must persistently block further attempts.
+  await db.query(
+    `INSERT INTO device_offline_unlock_attempts(device_id, attempts, window_started_at, blocked_until, updated_at)
+     VALUES($1, 5, $2, 0, $3)
+     ON CONFLICT(device_id) DO UPDATE SET attempts=5, window_started_at=$2, blocked_until=0, updated_at=$3`,
+    [deviceId, Date.now(), new Date().toISOString()]
+  );
+  const limited = await redeem(currentToken);
+  assert.equal(limited.status, 429, 'The sixth attempt in a window must be rate limited');
+  const throttle = await db.query(
+    'SELECT attempts, blocked_until FROM device_offline_unlock_attempts WHERE device_id=$1',
+    [deviceId]
+  );
+  assert.equal(Number(throttle.rows[0].attempts), 6);
+  assert.ok(Number(throttle.rows[0].blocked_until) > Date.now(),
+    'Rate limit must persist a future blocked_until timestamp');
+
+  // Consumed tokens cannot be replayed under a changed registered Android ID.
+  await db.query('UPDATE devices SET android_id=$1 WHERE id=$2', [androidId + '-replacement', deviceId]);
+  const replayOtherAndroid = await fetch(`${baseUrl}/api/device/offline-unlock/redeem`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ deviceId, deviceToken, token: currentToken, androidId: androidId + '-replacement' })
+  });
+  assert.equal(replayOtherAndroid.status, 403,
+    'A consumed authorization must not be replayable from a different Android ID');
+
+  console.log('PASS: ACK rollback/retry and idempotency; no-contract issuance blocked; remote unlock/stale-cycle revocation; RSA signature and payload tampering rejected; Android ID binding enforced; concurrent redeem serialized; successful ACTIVE-contract redemption and idempotent retry; persistent rate limit enforced.');
 } finally {
   if (failpointInstalled && db._connected) {
     await db.query(`DROP TRIGGER IF EXISTS ${failTriggerName} ON device_offline_unlocks`).catch(() => {});
