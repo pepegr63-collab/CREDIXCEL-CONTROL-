@@ -80,10 +80,34 @@ if "prefs.pendingOfflineUnlockToken = null" in worker or "prefs.manualUnlockPend
 if "finishOfflineUnlockSync(response.deviceStatus, contractStatus)" not in worker:
     raise SystemExit("No se instaló el cierre atómico en el worker.")
 
-gradle, c1 = re.subn(r'(?m)^(\\s*versionCode\\s*=\\s*)73\\s*$', r'\\g<1>74', gradle, count=1)
+gradle, c1 = re.subn(r'(?m)^([ \t]*versionCode[ \t]*=[ \t]*)73[ \t]*
+if c1 != 1 or c2 != 1:
+    raise SystemExit(f"Versión base inesperada: versionCode={c1}, versionName={c2}")
+
+prefs_path.write_text(prefs, encoding="utf-8")
+worker_path.write_text(worker, encoding="utf-8")
+gradle_path.write_text(gradle, encoding="utf-8")
+print("PASS: token removal and pending-sync reset are one credential-store commit.")
+print("PASS: direct-boot pending marker is cleared before final credential commit.")
+print("PASS: failed local commit preserves token/pending state and restores boot marker.")
+print("PASS: worker retries the same idempotent redemption if local finalization fails.")
+print("PASS: versionCode=74 versionName=1.4.11-offline-unlock-r7-atomic-sync")
+, r'\g<1>74', gradle, count=1)
 gradle, c2 = re.subn(
-    r'(?m)^(\\s*versionName\\s*=\\s*)"1\\.4\\.11-offline-unlock-r6-crashsafe"\\s*$',
-    r'\\g<1>"1.4.11-offline-unlock-r7-atomic-sync"',
+    r'(?m)^([ \t]*versionName[ \t]*=[ \t]*)"1\.4\.11-offline-unlock-r6-crashsafe"[ \t]*
+if c1 != 1 or c2 != 1:
+    raise SystemExit(f"Versión base inesperada: versionCode={c1}, versionName={c2}")
+
+prefs_path.write_text(prefs, encoding="utf-8")
+worker_path.write_text(worker, encoding="utf-8")
+gradle_path.write_text(gradle, encoding="utf-8")
+print("PASS: token removal and pending-sync reset are one credential-store commit.")
+print("PASS: direct-boot pending marker is cleared before final credential commit.")
+print("PASS: failed local commit preserves token/pending state and restores boot marker.")
+print("PASS: worker retries the same idempotent redemption if local finalization fails.")
+print("PASS: versionCode=74 versionName=1.4.11-offline-unlock-r7-atomic-sync")
+,
+    r'\g<1>"1.4.11-offline-unlock-r7-atomic-sync"',
     gradle,
     count=1,
 )
