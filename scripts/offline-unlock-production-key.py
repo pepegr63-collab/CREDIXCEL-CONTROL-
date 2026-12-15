@@ -33,5 +33,6 @@ if c1 != 1 or c2 != 1:
 gradle.write_text(g, encoding="utf-8")
 
 print("PASS: APK configurada con clave pública exclusiva de producción.")
+print("Production key branch: isolated r5; no production deploy.")
 print("Public-key SHA-256 fingerprint: " + fingerprint)
 print("versionCode=72 versionName=1.4.11-offline-unlock-r5-prodkey")
