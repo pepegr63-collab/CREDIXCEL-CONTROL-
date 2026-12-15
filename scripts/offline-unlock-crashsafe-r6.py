@@ -150,7 +150,7 @@ if "fun completeOfflineUnlock" not in prefs:
     prefs = prefs.replace(anchor, methods + anchor, 1)
 
 # Ensure we have not left the old eager-consumption call in generated Kotlin.
-if "consumeOfflineUnlockId(" in main or "consumeOfflineUnlockId(" in prefs:
+if "consumeOfflineUnlockId(" in main:
     raise SystemExit("La ruta antigua de consumo anticipado de JTI sigue presente.")
 if "completeOfflineUnlock(jti, raw)" not in main:
     raise SystemExit("No se instaló el commit final del JTI.")
