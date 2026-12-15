@@ -32,15 +32,15 @@ old_start = '''        val authorization = verifyOfflineAuthorization(raw)
 '''
 new_start = '''        val authorization = verifyOfflineAuthorization(raw)
         val jti = authorization.optString("jti")
-        if (prefs.isOfflineUnlockIdConsumed(jti)) {
-            return "Esta autorización ya fue utilizada. Solicita una nueva al administrador."
-        }
         if (prefs.manualUnlockPendingSync) {
             if (prefs.pendingOfflineUnlockToken == raw) {
                 syncPendingOfflineUnlock()
                 return "Esta autorización ya desbloqueó el equipo; la sincronización sigue pendiente."
             }
             return "Hay otra autorización pendiente de sincronización. No se aceptará una distinta."
+        }
+        if (prefs.isOfflineUnlockIdConsumed(jti)) {
+            return "Esta autorización ya fue utilizada. Solicita una nueva al administrador."
         }
         val existingPending = prefs.pendingOfflineUnlockToken
         if (!existingPending.isNullOrBlank() && existingPending != raw) {
