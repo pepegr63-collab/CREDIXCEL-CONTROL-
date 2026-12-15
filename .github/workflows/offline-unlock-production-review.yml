@@ -129,3 +129,5 @@ jobs:
           }
           console.log('PASS: server syntax, offline token/redeem contract, Android ID binding, panel token display, and staging-test exclusion.');
           NODE
+      - name: Exercise offline authorization lifecycle against PostgreSQL
+        run: node scripts/test-offline-unlock-security.mjs
