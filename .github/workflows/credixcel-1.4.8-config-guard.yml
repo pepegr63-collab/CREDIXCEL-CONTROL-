@@ -603,6 +603,7 @@ jobs:
           PY
           )
 
+      # Same-token retries are idempotent while server synchronization is pending.
       - name: Fix offline authorization lifetime and crash-safe JTI commit (1.4.11-r6)
         shell: bash
         run: |
