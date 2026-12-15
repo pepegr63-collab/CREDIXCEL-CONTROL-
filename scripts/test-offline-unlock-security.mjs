@@ -78,10 +78,58 @@ try {
   });
   await waitForServer();
 
+  const configPassword = 'CorrectHorseBatteryStaple-42';
+  const configPasswordSalt = crypto.randomBytes(16).toString('hex');
+  const configPasswordHash = crypto.scryptSync(configPassword, configPasswordSalt, 64).toString('hex');
   await db.query(
-    'INSERT INTO devices(id,enrollment_code,device_token,device_name,android_id,status) VALUES($1,$2,$3,$4,$5,$6)',
-    [deviceId, `TEST-${deviceId}`, deviceToken, 'Offline unlock integration test', androidId, 'ACTIVE']
+    'INSERT INTO devices(id,enrollment_code,device_token,device_name,android_id,status,config_password_salt,config_password_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+    [deviceId, `TEST-${deviceId}`, deviceToken, 'Offline unlock integration test', androidId, 'ACTIVE', configPasswordSalt, configPasswordHash]
   );
+
+  async function verifyConfigPassword(value) {
+    return fetch(`${baseUrl}/api/device/config/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId, deviceToken, password: value })
+    });
+  }
+
+  // Config-password verification is rate-limited persistently per device.
+  const oversizedPassword = await verifyConfigPassword('x'.repeat(129));
+  assert.equal(oversizedPassword.status, 400, 'Passwords longer than 128 characters must be rejected before scrypt');
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    const rejected = await verifyConfigPassword('WrongPassword-' + attempt);
+    assert.equal(rejected.status, 403, `Wrong config password attempt ${attempt} should be rejected`);
+  }
+  const fifthFailure = await verifyConfigPassword('WrongPassword-5');
+  assert.equal(fifthFailure.status, 429, 'The fifth incorrect config-password attempt must trigger temporary lockout');
+  const configThrottle = await db.query(
+    'SELECT attempts, blocked_until FROM device_config_password_attempts WHERE device_id=$1',
+    [deviceId]
+  );
+  assert.equal(Number(configThrottle.rows[0].attempts), 5);
+  assert.ok(Number(configThrottle.rows[0].blocked_until) > Date.now(),
+    'Config-password lockout must persist a future blocked_until timestamp');
+  const correctDuringLockout = await verifyConfigPassword(configPassword);
+  assert.equal(correctDuringLockout.status, 429, 'Correct password must not bypass an active lockout');
+
+  // Simulate lockout expiry, then verify a valid password clears the failure state.
+  await db.query(
+    'UPDATE device_config_password_attempts SET attempts=0, window_started_at=$1, blocked_until=0 WHERE device_id=$2',
+    [Date.now(), deviceId]
+  );
+  const postExpiryFailure = await verifyConfigPassword('WrongPassword-after-expiry');
+  assert.equal(postExpiryFailure.status, 403, 'A new attempt should be accepted after lockout expiry');
+  const acceptedConfigPassword = await verifyConfigPassword(configPassword);
+  assert.equal(acceptedConfigPassword.status, 200, 'The correct config password should be accepted after lockout expiry');
+  const clearedConfigThrottle = await db.query(
+    'SELECT attempts, blocked_until FROM device_config_password_attempts WHERE device_id=$1',
+    [deviceId]
+  );
+  assert.equal(Number(clearedConfigThrottle.rows[0].attempts), 0,
+    'Successful config-password verification must reset the attempt counter');
+  assert.equal(Number(clearedConfigThrottle.rows[0].blocked_until), 0,
+    'Successful config-password verification must clear the lockout');
 
   // A confirmed lock without an ACTIVE contract must never produce an offline token.
   const lockWithoutContract = await createCommand('LOCK_DEVICE');
@@ -275,7 +323,7 @@ try {
   assert.equal(replayOtherAndroid.status, 401,
     'A consumed authorization signed for the original Android ID must be rejected after the registered Android ID changes');
 
-  console.log('PASS: ACK rollback/retry and idempotency; no-contract issuance blocked; remote unlock/stale-cycle revocation; RSA signature and payload tampering rejected; Android ID binding enforced; concurrent redeem serialized; successful ACTIVE-contract redemption and idempotent retry; persistent rate limit enforced.');
+  console.log('PASS: ACK rollback/retry and idempotency; no-contract issuance blocked; remote unlock/stale-cycle revocation; RSA signature and payload tampering rejected; Android ID binding enforced; concurrent redeem serialized; successful ACTIVE-contract redemption and idempotent retry; persistent offline-unlock throttling; persistent per-device config-password lockout, input bounds and successful reset.');
 } finally {
   if (failpointInstalled && db._connected) {
     await db.query(`DROP TRIGGER IF EXISTS ${failTriggerName} ON device_offline_unlocks`).catch(() => {});
@@ -287,7 +335,7 @@ try {
   }
   if (db._connected) {
     await db.query('DELETE FROM device_offline_unlocks WHERE device_id=$1', [deviceId]).catch(() => {});
-    await db.query('DELETE FROM device_offline_unlock_attempts WHERE device_id=$1', [deviceId]).catch(() => {});
+    await db.query('DELETE FROM device_offline_unlock_attempts WHERE device_id=$1', [deviceId]).catch(() => {});\n    await db.query('DELETE FROM device_config_password_attempts WHERE device_id=$1', [deviceId]).catch(() => {});
     await db.query('DELETE FROM device_commands WHERE device_id=$1', [deviceId]).catch(() => {});
     await db.query('DELETE FROM contracts WHERE device_id=$1', [deviceId]).catch(() => {});
     await db.query('DELETE FROM audit WHERE entity_id=$1', [deviceId]).catch(() => {});
