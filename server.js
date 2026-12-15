@@ -247,6 +247,25 @@ const audit = (action, entity, entityId, details = '') =>
     [id(), action, entity, entityId, details, now()]
   );
 
+// Temporary staging-only diagnostic: reports only the derived public-key fingerprint.
+// Never returns or logs the private key. Remove after the key-pair check.
+app.get('/api/diagnostics/offline-unlock-key-match', (req, res) => {
+  if (process.env.OFFLINE_UNLOCK_TEST_MODE !== 'true') {
+    return res.status(404).json({ error: 'Not found' });
+  }
+  const privatePem = process.env.OFFLINE_UNLOCK_PRIVATE_KEY_PEM;
+  if (!privatePem) return res.status(503).json({ configured: false, matchesEmbeddedKey: false });
+  try {
+    const publicKey = crypto.createPublicKey(privatePem);
+    const publicDer = publicKey.export({ type: 'spki', format: 'der' });
+    const fingerprint = crypto.createHash('sha256').update(publicDer).digest('hex');
+    const expectedFingerprint = 'f8c2b973fba0c2b0837e37b9f02effeb46ac2134c7a8cdb1e2b70a1fc0924dab';
+    return res.json({ configured: true, algorithm: 'RSA-SHA256', fingerprint, matchesEmbeddedKey: fingerprint === expectedFingerprint });
+  } catch {
+    return res.status(500).json({ configured: true, matchesEmbeddedKey: false, error: 'Private key could not be parsed.' });
+  }
+});
+
 function admin(req, res, next) {
   const h = req.headers.authorization || '';
   try {
