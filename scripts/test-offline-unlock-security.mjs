@@ -258,6 +258,13 @@ try {
   assert.ok(Number(throttle.rows[0].blocked_until) > Date.now(),
     'Rate limit must persist a future blocked_until timestamp');
 
+  // Clear the intentionally-triggered throttle so the following identity replay
+  // assertion reaches Android ID binding rather than being masked by HTTP 429.
+  await db.query(
+    'UPDATE device_offline_unlock_attempts SET attempts=0, window_started_at=$1, blocked_until=0 WHERE device_id=$2',
+    [Date.now(), deviceId]
+  );
+
   // Consumed tokens cannot be replayed under a changed registered Android ID.
   await db.query('UPDATE devices SET android_id=$1 WHERE id=$2', [androidId + '-replacement', deviceId]);
   const replayOtherAndroid = await fetch(`${baseUrl}/api/device/offline-unlock/redeem`, {
