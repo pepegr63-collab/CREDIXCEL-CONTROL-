@@ -596,7 +596,7 @@ jobs:
           from pathlib import Path
           import base64, hashlib, re, sys
           source = Path(sys.argv[1]).read_text()
-          match = re.search(r'Base64.decode\\("([A-Za-z0-9+/=]+)"', source)
+          match = re.search(r'Base64.decode\("([A-Za-z0-9+/=]+)"', source)
           if not match:
               raise SystemExit("No se encontró clave pública embebida.")
           print(hashlib.sha256(base64.b64decode(match.group(1))).hexdigest())
