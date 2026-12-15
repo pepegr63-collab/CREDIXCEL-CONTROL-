@@ -103,14 +103,14 @@ try {
   const lockWithContract = await createCommand('LOCK_DEVICE');
   await db.query(`
     CREATE FUNCTION ${failFunctionName}() RETURNS trigger
-    LANGUAGE plpgsql AS $
+    LANGUAGE plpgsql AS $body$
     BEGIN
       IF NEW.device_id = '${deviceId}' THEN
         RAISE EXCEPTION 'simulated offline token insert failure';
       END IF;
       RETURN NEW;
     END;
-    $;
+    $body$;
   `);
   await db.query(`
     CREATE TRIGGER ${failTriggerName}
@@ -179,8 +179,8 @@ try {
   console.log('PASS: ACK transaction rolls back on mid-flight failure; retry completes once; duplicate ACK is idempotent; no-contract issuance blocked; remote unlock revokes tokens; stale lock-cycle tokens rejected.');
 } finally {
   if (failpointInstalled && db._connected) {
-    await db.query(`DROP TRIGGER IF EXISTS ${'${failTriggerName}'} ON device_offline_unlocks`).catch(() => {});
-    await db.query(`DROP FUNCTION IF EXISTS ${'${failFunctionName}'}()`).catch(() => {});
+    await db.query(`DROP TRIGGER IF EXISTS ${failTriggerName} ON device_offline_unlocks`).catch(() => {});
+    await db.query(`DROP FUNCTION IF EXISTS ${failFunctionName}()`).catch(() => {});
   }
   if (server) {
     server.kill('SIGTERM');
