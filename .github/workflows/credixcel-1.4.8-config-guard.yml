@@ -578,7 +578,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/offline-unlock-hardening.py "$PROJECT_DIR"
-          grep -q "consumeOfflineUnlockId" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          grep -q "isOfflineUnlockIdConsumed" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          grep -q "completeOfflineUnlock" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
           grep -q "consumed_offline_unlock_jtis" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
           grep -q 'p.optString("androidId")==localAndroidId' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
           grep -q "trustedOfflineNow" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
@@ -602,6 +603,20 @@ jobs:
           print(hashlib.sha256(base64.b64decode(match.group(1))).hexdigest())
           PY
           )
+
+      - name: Fix offline authorization lifetime and crash-safe JTI commit (1.4.11-r6)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/offline-unlock-crashsafe-r6.py "$PROJECT_DIR"
+          MAIN="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          PREFS="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          ! grep -Fq 'now-issued<=30L*60L*1000L' "$MAIN"
+          grep -q 'completeOfflineUnlock(jti, raw)' "$MAIN"
+          grep -q 'isOfflineUnlockIdConsumed' "$PREFS"
+          grep -q 'offline_unlock_in_progress' "$PREFS"
+          grep -q 'versionCode = 73' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r6-crashsafe' "$PROJECT_DIR/android/app/build.gradle.kts"
 
       - name: Export generated Android source for lock-task review
         if: success()
@@ -654,7 +669,7 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='72' versionName='1\\.4\\.11-offline-unlock-r5-prodkey'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='73' versionName='1\\.4\\.11-offline-unlock-r6-crashsafe'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           PROD_PUB='MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqI1GhvHW7gabxG0HskRuWJJjc9UhNtBy+6YqQRutix0H8yecN3UEBJOFapvdf+I6skBAdHdEG65j1iSxbKaTnuGnqmplkxN1Maty4B4USUTPOHfhFDO0eapHEZIACHy1108PLPdCBoxLdbqhCC70iMaBTc2mVyKqu0rpj+9GxPkIAvmi8cIV7fiSP/gSZKOUHzlhxTO4Cd4t8sxMjdoBS7RqT4C75mvU0IFHsdQta1cOQQrJi7V5sxq9KpEeumYqDsQ/b7r60OUdkSE7Rficd0iAQ8A3LNNl+xll/XjE6P6ccRP2k3xcvrAEIWZ+oLr7s37SWAv2+fDECp06qOWRLQIDAQAB'
           DEX_DIR="$RUNNER_TEMP/credixcel-dex"
@@ -672,6 +687,6 @@ jobs:
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.11-offline-unlock-r5-prodkey
+          name: CREDIXCEL-Control-1.4.11-offline-unlock-r6-crashsafe
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
