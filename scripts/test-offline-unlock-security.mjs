@@ -255,13 +255,60 @@ try {
   const tamperedPayloadResponse = await redeem(tamperedPayload + '.' + encodedSignature);
   assert.equal(tamperedPayloadResponse.status, 401, 'A payload modified without a matching signature must be rejected');
 
-  // A different Android ID is rejected before token consumption.
-  const wrongAndroidResponse = await fetch(`${baseUrl}/api/device/offline-unlock/redeem`, {
+  // Wrong Android IDs count toward the same persistent per-device throttle.
+  await db.query(
+    'DELETE FROM device_offline_unlock_attempts WHERE device_id=$1',
+    [deviceId]
+  );
+  const mismatchAuditBefore = await db.query(
+    "SELECT COUNT(*)::int AS count FROM audit WHERE entity_id=$1 AND action='DEVICE_OFFLINE_UNLOCK_ANDROID_ID_MISMATCH'",
+    [deviceId]
+  );
+  const limitedAuditBefore = await db.query(
+    "SELECT COUNT(*)::int AS count FROM audit WHERE entity_id=$1 AND action='DEVICE_OFFLINE_UNLOCK_RATE_LIMITED'",
+    [deviceId]
+  );
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    const mismatch = await fetch(`${baseUrl}/api/device/offline-unlock/redeem`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId, deviceToken, token: currentToken, androidId: androidId + '-other' })
+    });
+    assert.equal(mismatch.status, 403, `Wrong Android ID attempt ${attempt} should be rejected and counted`);
+  }
+  const sixthMismatch = await fetch(`${baseUrl}/api/device/offline-unlock/redeem`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ deviceId, deviceToken, token: currentToken, androidId: androidId + '-other' })
   });
-  assert.equal(wrongAndroidResponse.status, 403, 'A request from a different enrolled Android ID must be rejected');
+  assert.equal(sixthMismatch.status, 429, 'The sixth wrong Android ID attempt must trigger the persistent lockout');
+  for (let retry = 0; retry < 8; retry++) {
+    const blockedRetry = await fetch(`${baseUrl}/api/device/offline-unlock/redeem`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId, deviceToken, token: currentToken, androidId: androidId + '-other' })
+    });
+    assert.equal(blockedRetry.status, 429, 'Requests during lockout must remain blocked');
+  }
+  const mismatchThrottle = await db.query(
+    'SELECT attempts, blocked_until FROM device_offline_unlock_attempts WHERE device_id=$1',
+    [deviceId]
+  );
+  assert.equal(Number(mismatchThrottle.rows[0].attempts), 6,
+    'Repeated blocked requests must not increase the attempt counter beyond the threshold');
+  assert.ok(Number(mismatchThrottle.rows[0].blocked_until) > Date.now());
+  const mismatchAuditAfter = await db.query(
+    "SELECT COUNT(*)::int AS count FROM audit WHERE entity_id=$1 AND action='DEVICE_OFFLINE_UNLOCK_ANDROID_ID_MISMATCH'",
+    [deviceId]
+  );
+  const limitedAuditAfter = await db.query(
+    "SELECT COUNT(*)::int AS count FROM audit WHERE entity_id=$1 AND action='DEVICE_OFFLINE_UNLOCK_RATE_LIMITED'",
+    [deviceId]
+  );
+  assert.equal(mismatchAuditAfter.rows[0].count - mismatchAuditBefore.rows[0].count, 5,
+    'Only the five processed mismatched Android ID attempts should be audited');
+  assert.equal(limitedAuditAfter.rows[0].count - limitedAuditBefore.rows[0].count, 1,
+    'The transition into lockout must create exactly one audit row, regardless of blocked retries');
   const stillIssued = await db.query('SELECT status FROM device_offline_unlocks WHERE id=$1', [currentAuthorization.rows[0].id]);
   assert.equal(stillIssued.rows[0].status, 'ISSUED', 'Rejected identity/signature attempts must not consume the authorization');
 
