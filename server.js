@@ -259,6 +259,15 @@ function admin(req, res, next) {
 }
 
 app.use(express.static(path.join(__dirname, 'public')));
+app.get('/health', (req, res) => res.json({ ok: true, service: 'CREDIXCEL Control' }));
+
+app.post('/api/admin/login', (req, res) => {
+  if (req.body.username !== 'admin' || req.body.password !== process.env.ADMIN_PASSWORD) {
+    return res.status(401).json({ error: 'Invalid credentials' });
+  }
+  res.json({ token: jwt.sign({ role: 'admin' }, process.env.ADMIN_SECRET, { expiresIn: '8h' }) });
+});
+
 
 app.post('/api/admin/devices/:id/config-password', admin, async (req, res, next) => {
   try {
