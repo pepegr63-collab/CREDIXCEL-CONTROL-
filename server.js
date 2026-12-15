@@ -235,6 +235,14 @@ async function initDb() {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS device_config_password_attempts (
+      device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      window_started_at BIGINT NOT NULL DEFAULT 0,
+      blocked_until BIGINT NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE UNIQUE INDEX IF NOT EXISTS devices_imei_1_unique
     ON devices(imei_1) WHERE imei_1 IS NOT NULL AND imei_1 <> '';
 
@@ -288,30 +296,109 @@ app.post('/api/admin/devices/:id/config-password', admin, async (req, res, next)
 });
 
 app.post('/api/device/config/verify', async (req, res, next) => {
+  let client;
+  let transactionStarted = false;
   try {
     const { deviceId, deviceToken, password } = req.body || {};
     if (!deviceId || !deviceToken || typeof password !== 'string') {
       return res.status(400).json({ error: 'Credenciales incompletas.' });
     }
-    const result = await pool.query(
-      'SELECT config_password_salt, config_password_hash FROM devices WHERE id=$1 AND device_token=$2',
+    if (password.length < 8 || password.length > 128) {
+      return res.status(400).json({ error: 'La contraseña debe tener entre 8 y 128 caracteres.' });
+    }
+
+    // Serialize verification per device and persist throttling across server restarts.
+    client = await pool.connect();
+    await client.query('BEGIN');
+    transactionStarted = true;
+    const result = await client.query(
+      'SELECT config_password_salt, config_password_hash FROM devices WHERE id=$1 AND device_token=$2 FOR UPDATE',
       [deviceId, deviceToken]
     );
     const row = result.rows[0];
-    if (!row) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+    if (!row) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+    }
     if (!row.config_password_hash || !row.config_password_salt) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
       return res.status(409).json({ error: 'El administrador todavía no configuró la contraseña de este equipo.' });
     }
+
+    const timestamp = Date.now();
+    await client.query(
+      `INSERT INTO device_config_password_attempts(device_id, attempts, window_started_at, blocked_until, updated_at)
+       VALUES($1, 0, $2, 0, $3) ON CONFLICT(device_id) DO NOTHING`,
+      [deviceId, timestamp, now()]
+    );
+    const attemptResult = await client.query(
+      'SELECT attempts, window_started_at, blocked_until FROM device_config_password_attempts WHERE device_id=$1 FOR UPDATE',
+      [deviceId]
+    );
+    let attempts = Number(attemptResult.rows[0].attempts);
+    let windowStartedAt = Number(attemptResult.rows[0].window_started_at);
+    const blockedUntil = Number(attemptResult.rows[0].blocked_until);
+    if (blockedUntil > timestamp) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(429).json({
+        error: 'Demasiados intentos. Acceso temporalmente bloqueado.',
+        retryAfterSeconds: Math.ceil((blockedUntil - timestamp) / 1000)
+      });
+    }
+
+    const windowMs = 15 * 60 * 1000;
+    if (!windowStartedAt || timestamp - windowStartedAt >= windowMs || timestamp < windowStartedAt) {
+      attempts = 0;
+      windowStartedAt = timestamp;
+    }
+
     const actual = Buffer.from(hashConfigPassword(password, row.config_password_salt), 'hex');
     const expected = Buffer.from(row.config_password_hash, 'hex');
     const valid = actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+
     if (!valid) {
-      await audit('DEVICE_CONFIG_PASSWORD_REJECTED', 'device', deviceId, 'Intento de acceso administrativo rechazado');
+      attempts += 1;
+      const isBlocked = attempts >= 5;
+      const nextBlockedUntil = isBlocked ? timestamp + windowMs : 0;
+      await client.query(
+        'UPDATE device_config_password_attempts SET attempts=$1, window_started_at=$2, blocked_until=$3, updated_at=$4 WHERE device_id=$5',
+        [attempts, windowStartedAt, nextBlockedUntil, now(), deviceId]
+      );
+      await client.query(
+        'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+        [id(), 'DEVICE_CONFIG_PASSWORD_REJECTED', 'device', deviceId, 'Intento de acceso administrativo rechazado', now()]
+      );
+      await client.query('COMMIT');
+      transactionStarted = false;
+      if (isBlocked) {
+        return res.status(429).json({
+          error: 'Demasiados intentos. Acceso bloqueado durante 15 minutos.',
+          retryAfterSeconds: 900
+        });
+      }
       return res.status(403).json({ error: 'Contraseña incorrecta.' });
     }
-    await audit('DEVICE_CONFIG_PASSWORD_ACCEPTED', 'device', deviceId, 'Acceso administrativo autorizado');
+
+    await client.query(
+      'UPDATE device_config_password_attempts SET attempts=0, window_started_at=$1, blocked_until=0, updated_at=$2 WHERE device_id=$3',
+      [timestamp, now(), deviceId]
+    );
+    await client.query(
+      'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+      [id(), 'DEVICE_CONFIG_PASSWORD_ACCEPTED', 'device', deviceId, 'Acceso administrativo autorizado', now()]
+    );
+    await client.query('COMMIT');
+    transactionStarted = false;
     res.json({ valid: true });
-  } catch (e) { next(e); }
+  } catch (e) {
+    if (transactionStarted && client) await client.query('ROLLBACK').catch(() => {});
+    next(e);
+  } finally {
+    if (client) client.release();
+  }
 });
 
 app.post('/api/admin/devices/:id/visibility', admin, async (req, res, next) => {
