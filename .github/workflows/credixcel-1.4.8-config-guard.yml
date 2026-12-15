@@ -618,6 +618,20 @@ jobs:
           grep -q 'versionCode = 73' "$PROJECT_DIR/android/app/build.gradle.kts"
           grep -q '1.4.11-offline-unlock-r6-crashsafe' "$PROJECT_DIR/android/app/build.gradle.kts"
 
+      - name: Make offline unlock sync finalization atomic (1.4.11-r7)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/offline-unlock-sync-atomic-r7.py "$PROJECT_DIR"
+          PREFS="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          WORKER="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/OfflineUnlockSync.kt"
+          grep -q 'fun finishOfflineUnlockSync(deviceStatus: String?, contractStatus: String?)' "$PREFS"
+          grep -q 'finishOfflineUnlockSync(response.deviceStatus, contractStatus)' "$WORKER"
+          ! grep -Fq 'prefs.pendingOfflineUnlockToken = null' "$WORKER"
+          ! grep -Fq 'prefs.manualUnlockPendingSync = false' "$WORKER"
+          grep -q 'versionCode = 74' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r7-atomic-sync' "$PROJECT_DIR/android/app/build.gradle.kts"
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -687,6 +701,6 @@ jobs:
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.11-offline-unlock-r6-crashsafe
+          name: CREDIXCEL-Control-1.4.11-offline-unlock-r7-atomic-sync
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
