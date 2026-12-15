@@ -343,7 +343,8 @@ try {
   }
   if (db._connected) {
     await db.query('DELETE FROM device_offline_unlocks WHERE device_id=$1', [deviceId]).catch(() => {});
-    await db.query('DELETE FROM device_offline_unlock_attempts WHERE device_id=$1', [deviceId]).catch(() => {});\n    await db.query('DELETE FROM device_config_password_attempts WHERE device_id=$1', [deviceId]).catch(() => {});
+    await db.query('DELETE FROM device_offline_unlock_attempts WHERE device_id=$1', [deviceId]).catch(() => {});
+    await db.query('DELETE FROM device_config_password_attempts WHERE device_id=$1', [deviceId]).catch(() => {});
     await db.query('DELETE FROM device_commands WHERE device_id=$1', [deviceId]).catch(() => {});
     await db.query('DELETE FROM contracts WHERE device_id=$1', [deviceId]).catch(() => {});
     await db.query('DELETE FROM audit WHERE entity_id=$1', [deviceId]).catch(() => {});
