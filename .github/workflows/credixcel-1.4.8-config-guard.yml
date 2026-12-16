@@ -659,9 +659,10 @@ jobs:
           set -euo pipefail
           python3 scripts/fcm-command-ack-r9.py "$PROJECT_DIR"
           SERVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt"
-          grep -q 'Command execution threw an exception' "$SERVICE"
-          grep -q 'Command ACK request failed' "$SERVICE"
-          grep -q 'after three ACK attempts' "$SERVICE"
+          grep -q 'Command claim failed' "$SERVICE"
+          grep -q 'Command dispatched to MainActivity' "$SERVICE"
+          grep -q 'terminal ACK is deferred until Android state verification' "$SERVICE"
+          ! grep -q 'DeviceActions.lock(' "$SERVICE"
           grep -q 'versionCode = 76' "$PROJECT_DIR/android/app/build.gradle.kts"
           grep -q '1.4.11-offline-unlock-r9-fcm-ack' "$PROJECT_DIR/android/app/build.gradle.kts"
 
