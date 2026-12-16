@@ -1,0 +1,46 @@
+name: Production panel six-digit PIN check
+
+on:
+  push:
+    branches:
+      - feature/production-panel-six-digit-pin
+  pull_request:
+    branches:
+      - feature/imei-panel-postgres
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check backend JavaScript syntax
+        run: node --check server.js
+      - name: Check panel JavaScript syntax and PIN contract
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const assert = require('assert');
+          const server = fs.readFileSync('server.js', 'utf8');
+          const html = fs.readFileSync('public/index.html', 'utf8');
+          const script = html.match(/<script>([\s\S]*?)<\/script>/i);
+          assert(script, 'No se encontró el script del panel');
+          new Function(script[1]);
+          assert(server.includes('function offlineUnlockKeyMatchesEmbedded'), 'Falta verificación de clave de producción');
+          assert(server.includes('697dac677d1da877968b0fd21286c2a7586ff8d0e68df41071a172d271f2d024'), 'Fingerprint de clave APK incorrecto');
+          assert(server.includes('function deriveOfflineUnlockPin'), 'Falta derivación PIN');
+          assert(server.includes("app.post('/api/device/offline-unlock/pending'"), 'Falta endpoint pending');
+          assert(server.includes("res.set('Cache-Control', 'no-store')"), 'Falta no-store');
+          assert(!server.includes('offline.token AS offline_unlock_token'), 'El listado admin no debe exponer el JWT');
+          assert(server.includes('offline_unlock_pin:'), 'El DTO admin no expone el PIN');
+          assert(server.includes('offline_unlock_key_ready:'), 'El DTO admin no informa compatibilidad de clave');
+          assert(html.includes('d.offline_unlock_pin'), 'El panel no consume el PIN');
+          assert(html.includes('maxLength = 6'), 'El campo no limita a seis dígitos');
+          assert(!html.includes('offlineUnlockToken'), 'La UI todavía muestra el JWT completo');
+          console.log('Validación de PIN offline de seis dígitos correcta.');
+          NODE
