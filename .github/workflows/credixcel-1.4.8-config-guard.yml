@@ -42,6 +42,7 @@ on:
       - feature/offline-unlock-hardening-r1
       - feature/offline-unlock-production-key-r5
       - feature/offline-unlock-six-digit-r8
+      - fix/fcm-command-ack-r9
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -88,6 +89,7 @@ on:
       - 'scripts/offline-unlock-production-key.py'
       - 'scripts/offline-unlock-sync-atomic-r7.py'
       - 'scripts/offline-unlock-six-digit-android.py'
+      - 'scripts/fcm-command-ack-r9.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
@@ -650,6 +652,18 @@ jobs:
           grep -q 'offline_pin_locked_until_ms' "$PREFS"
           grep -q 'versionCode = 75' "$PROJECT_DIR/android/app/build.gradle.kts"
           grep -q '1.4.11-offline-unlock-r8-six-digit' "$PROJECT_DIR/android/app/build.gradle.kts"
+
+      - name: Harden FCM command execution and ACK reporting (1.4.11-r9)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fcm-command-ack-r9.py "$PROJECT_DIR"
+          SERVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt"
+          grep -q 'Command execution threw an exception' "$SERVICE"
+          grep -q 'Command ACK request failed' "$SERVICE"
+          grep -q 'after three ACK attempts' "$SERVICE"
+          grep -q 'versionCode = 76' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r9-fcm-ack' "$PROJECT_DIR/android/app/build.gradle.kts"
 
       - name: Export generated Android source for lock-task review
         if: success()
