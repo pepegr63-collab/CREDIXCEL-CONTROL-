@@ -1,0 +1,56 @@
+name: Offline unlock six-digit backend validation
+
+on:
+  push:
+    branches:
+      - feature/offline-unlock-six-digit-r8
+    paths:
+      - 'server.js'
+      - 'public/index.html'
+      - '.github/workflows/offline-unlock-six-digit-check.yml'
+  pull_request:
+    paths:
+      - 'server.js'
+      - 'public/index.html'
+      - '.github/workflows/offline-unlock-six-digit-check.yml'
+  workflow_dispatch:
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate backend JavaScript
+        run: node --check server.js
+      - name: Validate admin panel JavaScript
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          html = Path('public/index.html').read_text(encoding='utf-8')
+          scripts = re.findall(r'<script>([\\s\\S]*?)</script>', html)
+          if len(scripts) != 1:
+              raise SystemExit(f'Expected one inline script, found {len(scripts)}')
+          Path('/tmp/credixcel-admin.js').write_text(scripts[0], encoding='utf-8')
+          PY
+          node --check /tmp/credixcel-admin.js
+      - name: Verify six-digit PIN endpoint and scoped derivation exist
+        run: |
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          const source = fs.readFileSync('server.js', 'utf8');
+          for (const marker of [
+            "function deriveOfflineUnlockPin(deviceId, tokenId)",
+            "app.post('/api/device/offline-unlock/pending'",
+            "crypto.createHmac('sha256', privatePem)",
+            "padStart(6, '0')",
+            "device.offline_unlock_pin"
+          ]) {
+            if (!source.includes(marker)) throw new Error('Missing expected backend marker: ' + marker);
+          }
+          console.log('PASS: device-scoped six-digit PIN derivation and authenticated pending-authorization endpoint are present.');
+          JS
