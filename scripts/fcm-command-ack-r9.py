@@ -158,8 +158,9 @@ gradle = re.sub(
 
 required = [
     "Command dispatch/ACK failed",
-    "Command ACK request failed",
-    "after three ACK attempts",
+    "Command claim failed",
+    "acknowledgeWithRetry",
+    "Command dispatched to MainActivity",
     "terminal ACK is deferred until Android state verification",
     "PING_RECEIVED",
 ]
@@ -172,7 +173,7 @@ if "DeviceActions.lock(" in replacement:
 service_path.write_text(service, encoding="utf-8")
 gradle_path.write_text(gradle, encoding="utf-8")
 print("PASS: FCM claim failures are logged with command ID.")
-print("PASS: LOCK_DEVICE and PING execution exceptions are converted into explicit failure ACKs.")
-print("PASS: ACK is attempted up to three times and every unconfirmed ACK is logged.")
-print("PASS: local protection flag is retained before LOCK_DEVICE policy operations.")
+print("PASS: LOCK_DEVICE and UNLOCK_DEVICE retain Activity-based verified execution and defer terminal ACK.")
+print("PASS: PING and immediate commands use the existing idempotent ACK retry helper.")
+print("PASS: LOCK_DEVICE keeps Device Owner policy setup and MainActivity Lock Task verification.")
 print("PASS: versionCode=76 versionName=1.4.11-offline-unlock-r9-fcm-ack")
