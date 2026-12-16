@@ -73,9 +73,24 @@ function validImei(value) {
 
 // Offline manual-unlock authorizations are signed by a server-only RSA private key.
 // The corresponding public key is embedded in Android; never store the private key in the APK.
+const OFFLINE_UNLOCK_EMBEDDED_PUBLIC_KEY_SHA256 = '697dac677d1da877968b0fd21286c2a7586ff8d0e68df41071a172d271f2d024';
+
+function offlineUnlockKeyMatchesEmbedded() {
+  const privatePem = process.env.OFFLINE_UNLOCK_PRIVATE_KEY_PEM;
+  if (!privatePem) return false;
+  try {
+    const publicDer = crypto.createPublicKey(privatePem).export({ type: 'spki', format: 'der' });
+    const fingerprint = crypto.createHash('sha256').update(publicDer).digest('hex');
+    return fingerprint === OFFLINE_UNLOCK_EMBEDDED_PUBLIC_KEY_SHA256;
+  } catch (error) {
+    console.error('OFFLINE_UNLOCK_KEY_CHECK_FAILED:', error.message);
+    return false;
+  }
+}
+
 function deriveOfflineUnlockPin(deviceId, tokenId) {
   const privatePem = process.env.OFFLINE_UNLOCK_PRIVATE_KEY_PEM;
-  if (!privatePem || !deviceId || !tokenId) return null;
+  if (!privatePem || !offlineUnlockKeyMatchesEmbedded() || !deviceId || !tokenId) return null;
   // PIN estable, derivado por dispositivo y autorización firmada.
   const digest = crypto.createHmac('sha256', privatePem)
     .update(String(deviceId) + ':' + String(tokenId))
@@ -86,7 +101,7 @@ function deriveOfflineUnlockPin(deviceId, tokenId) {
 function issueOfflineUnlockToken(deviceId, lockCommandId, androidId) {
   const privatePem = process.env.OFFLINE_UNLOCK_PRIVATE_KEY_PEM;
   const boundAndroidId = String(androidId || '').trim();
-  if (!privatePem || !boundAndroidId) return null;
+  if (!privatePem || !offlineUnlockKeyMatchesEmbedded() || !boundAndroidId) return null;
   const payload = {
     v: 1, iss: 'CREDIXCEL-Control', aud: 'CREDIXCEL-Android',
     jti: id(), deviceId, lockCommandId, androidId: boundAndroidId, issuedAt: Date.now()
@@ -1277,9 +1292,11 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
       LEFT JOIN clients c ON c.id=ct.client_id
       ORDER BY enrollment.enrolled_at DESC NULLS LAST, d.updated_at DESC
     `);
+    const offlineUnlockKeyReady = offlineUnlockKeyMatchesEmbedded();
     res.json(r.rows.map(({ config_password_salt, config_password_hash, ...device }) => ({
       ...device,
-      offline_unlock_pin: device.status === 'LOCKED' &&
+      offline_unlock_key_ready: offlineUnlockKeyReady,
+      offline_unlock_pin: offlineUnlockKeyReady && device.status === 'LOCKED' &&
         !['SENT', 'PROCESSING'].includes(device.pending_command_status) &&
         device.offline_unlock_token_id
           ? deriveOfflineUnlockPin(device.id, device.offline_unlock_token_id)
