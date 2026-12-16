@@ -73,6 +73,16 @@ function validImei(value) {
 
 // Offline manual-unlock authorizations are signed by a server-only RSA private key.
 // The corresponding public key is embedded in Android; never store the private key in the APK.
+function deriveOfflineUnlockPin(deviceId, tokenId) {
+  const privatePem = process.env.OFFLINE_UNLOCK_PRIVATE_KEY_PEM;
+  if (!privatePem || !deviceId || !tokenId) return null;
+  // Stable across restarts, scoped to one device and one signed authorization.
+  const digest = crypto.createHmac('sha256', privatePem)
+    .update(String(deviceId) + ':' + String(tokenId))
+    .digest();
+  return String(digest.readUInt32BE(0) % 1000000).padStart(6, '0');
+}
+
 function issueOfflineUnlockToken(deviceId, lockCommandId, androidId) {
   const privatePem = process.env.OFFLINE_UNLOCK_PRIVATE_KEY_PEM;
   const boundAndroidId = String(androidId || '').trim();
@@ -853,6 +863,45 @@ app.post('/api/device/commands/ack', async (req, res, next) => {
   }
 });
 
+app.post('/api/device/offline-unlock/pending', async (req, res, next) => {
+  try {
+    const { deviceId, deviceToken, androidId } = req.body || {};
+    if (!deviceId || !deviceToken || !androidId) {
+      return res.status(400).json({ error: 'Faltan credenciales del dispositivo.' });
+    }
+    const found = await pool.query(
+      `SELECT d.id, d.status, d.android_id, a.token, a.token_id, a.lock_command_id
+       FROM devices d
+       JOIN device_offline_unlocks a ON a.device_id=d.id AND a.status='ISSUED'
+       WHERE d.id=$1 AND d.device_token=$2
+       ORDER BY a.created_at DESC LIMIT 1`,
+      [deviceId, deviceToken]
+    );
+    const authorization = found.rows[0];
+    if (!authorization) return res.status(404).json({ available: false });
+    if (authorization.status !== 'LOCKED' ||
+        !authorization.android_id ||
+        String(androidId).trim() !== String(authorization.android_id).trim()) {
+      return res.status(403).json({ error: 'La autorización no corresponde al equipo enrolado y bloqueado.' });
+    }
+    const latest = await pool.query(
+      `SELECT id, action FROM device_commands
+       WHERE device_id=$1 AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE') AND status='EXECUTED'
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [deviceId]
+    );
+    if (!latest.rowCount || latest.rows[0].action !== 'LOCK_DEVICE' ||
+        latest.rows[0].id !== authorization.lock_command_id) {
+      return res.status(409).json({ error: 'La autorización ya no corresponde al último bloqueo confirmado.' });
+    }
+    const pin = deriveOfflineUnlockPin(deviceId, authorization.token_id);
+    if (!pin) return res.status(503).json({ error: 'No se pudo derivar el PIN offline.' });
+    res.set('Cache-Control', 'no-store');
+    return res.json({ available: true, token: authorization.token, pin,
+      tokenId: authorization.token_id, lockCommandId: authorization.lock_command_id });
+  } catch (e) { next(e); }
+});
+
 app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
   const client = await pool.connect();
   try {
@@ -1229,6 +1278,8 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
     `);
     res.json(r.rows.map(({ config_password_salt, config_password_hash, ...device }) => ({
       ...device,
+      offline_unlock_pin: device.offline_unlock_token_id
+        ? deriveOfflineUnlockPin(device.id, device.offline_unlock_token_id) : null,
       config_password_configured: Boolean(config_password_hash && config_password_salt)
     })));
   } catch (e) { next(e); }
