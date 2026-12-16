@@ -1279,7 +1279,7 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
     `);
     res.json(r.rows.map(({ config_password_salt, config_password_hash, ...device }) => ({
       ...device,
-      offline_unlock_pin: device.offline_unlock_token_id
+      offline_unlock_pin: device.status === 'LOCKED' && !device.pending_command_id && device.offline_unlock_token_id
         ? deriveOfflineUnlockPin(device.id, device.offline_unlock_token_id) : null,
       config_password_configured: Boolean(config_password_hash && config_password_salt)
     })));
