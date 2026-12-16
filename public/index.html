@@ -580,7 +580,9 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       offlineUnlockNote.setAttribute('aria-live', 'polite');
       offlineUnlockNote.textContent = d.offline_unlock_pin
         ? 'PIN numérico de seis dígitos para este equipo y el último bloqueo remoto confirmado. La APK conserva internamente la autorización firmada; el cliente solo introduce este PIN.'
-        : 'El PIN aparecerá cuando el equipo confirme un bloqueo remoto y el servidor tenga configurada la clave privada segura.';
+        : !d.offline_unlock_key_ready
+          ? 'La clave privada del servidor no coincide con la clave pública integrada en la APK. No se emitirán autorizaciones hasta corregir esa configuración.'
+          : 'El PIN aparecerá cuando el equipo confirme un bloqueo remoto. La clave del servidor coincide con la APK.';
 
       const offlineUnlockPin = document.createElement('input');
       offlineUnlockPin.type = 'text';
