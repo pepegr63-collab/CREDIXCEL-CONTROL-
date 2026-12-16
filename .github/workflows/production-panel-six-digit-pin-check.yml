@@ -31,11 +31,14 @@ jobs:
           const script = html.match(/<script>([\s\S]*?)<\/script>/i);
           assert(script, 'No se encontró el script del panel');
           new Function(script[1]);
+          assert(server.includes('function offlineUnlockKeyMatchesEmbedded'), 'Falta verificación de clave de producción');
+          assert(server.includes('697dac677d1da877968b0fd21286c2a7586ff8d0e68df41071a172d271f2d024'), 'Fingerprint de clave APK incorrecto');
           assert(server.includes('function deriveOfflineUnlockPin'), 'Falta derivación PIN');
           assert(server.includes("app.post('/api/device/offline-unlock/pending'"), 'Falta endpoint pending');
           assert(server.includes("res.set('Cache-Control', 'no-store')"), 'Falta no-store');
           assert(!server.includes('offline.token AS offline_unlock_token'), 'El listado admin no debe exponer el JWT');
           assert(server.includes('offline_unlock_pin:'), 'El DTO admin no expone el PIN');
+          assert(server.includes('offline_unlock_key_ready:'), 'El DTO admin no informa compatibilidad de clave');
           assert(html.includes('d.offline_unlock_pin'), 'El panel no consume el PIN');
           assert(html.includes('maxLength = 6'), 'El campo no limita a seis dígitos');
           assert(!html.includes('offlineUnlockToken'), 'La UI todavía muestra el JWT completo');
