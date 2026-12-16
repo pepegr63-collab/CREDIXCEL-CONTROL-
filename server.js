@@ -832,7 +832,7 @@ app.post('/api/device/commands/ack', async (req, res, next) => {
           await client.query(
             'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
             [id(), 'DEVICE_OFFLINE_UNLOCK_NOT_ISSUED', 'device', deviceId,
-              'Falta OFFLINE_UNLOCK_PRIVATE_KEY_PEM o Android ID registrado; no se emitió autorización.', now()]
+              'Falta una clave privada válida que coincida con la clave pública de la APK o el Android ID registrado; no se emitió autorización.', now()]
           );
         }
       }
