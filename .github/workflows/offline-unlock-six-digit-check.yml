@@ -39,6 +39,7 @@ jobs:
               target = Path(f'/tmp/credixcel-admin-{index}.js')
               target.write_text(script, encoding='utf-8')
               print(f'Checking inline script {index + 1}/{len(scripts)}')
+          PY
           for script in /tmp/credixcel-admin-*.js; do node --check "$script"; done
       - name: Verify six-digit PIN endpoint and scoped derivation exist
         run: |
