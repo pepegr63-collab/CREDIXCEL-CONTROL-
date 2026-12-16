@@ -8,6 +8,8 @@ on:
       - 'server.js'
       - 'public/index.html'
       - '.github/workflows/offline-unlock-six-digit-check.yml'
+      - '.github/workflows/credixcel-1.4.8-config-guard.yml'
+      - 'scripts/offline-unlock-six-digit-android.py'
   pull_request:
     paths:
       - 'server.js'
@@ -41,11 +43,14 @@ jobs:
               print(f'Checking inline script {index + 1}/{len(scripts)}')
           PY
           for script in /tmp/credixcel-admin-*.js; do node --check "$script"; done
-      - name: Verify six-digit PIN endpoint and scoped derivation exist
+      - name: Validate Android PIN integration script
+        run: python3 -m py_compile scripts/offline-unlock-six-digit-android.py
+      - name: Verify six-digit PIN endpoint, panel privacy, and scoped derivation
         run: |
           node --input-type=module - <<'JS'
           import fs from 'node:fs';
           const source = fs.readFileSync('server.js', 'utf8');
+          const panel = fs.readFileSync('public/index.html', 'utf8');
           for (const marker of [
             "function deriveOfflineUnlockPin(deviceId, tokenId)",
             "app.post('/api/device/offline-unlock/pending'",
@@ -55,5 +60,14 @@ jobs:
           ]) {
             if (!source.includes(marker)) throw new Error('Missing expected backend marker: ' + marker);
           }
-          console.log('PASS: device-scoped six-digit PIN derivation and authenticated pending-authorization endpoint are present.');
+          if (source.includes("offline.token AS offline_unlock_token")) {
+            throw new Error('The admin device listing must not expose the signed JWT.');
+          }
+          if (panel.includes("d.offline_unlock_token") || panel.includes("offlineUnlockToken")) {
+            throw new Error('The admin panel must show the six-digit PIN, not the signed JWT.');
+          }
+          for (const marker of ["d.offline_unlock_pin", "Copiar PIN de seis dígitos", "offlineUnlockPin"]) {
+            if (!panel.includes(marker)) throw new Error('Missing six-digit panel marker: ' + marker);
+          }
+          console.log('PASS: device-scoped PIN, pending endpoint, and PIN-only admin panel are present.');
           JS
