@@ -660,6 +660,7 @@ jobs:
           python3 scripts/fcm-command-ack-r9.py "$PROJECT_DIR"
           SERVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt"
           grep -q 'Command claim failed' "$SERVICE"
+          grep -q 'processServerCommand(prefs, pushedDeviceId, commandId, pushedAction)' "$SERVICE"
           grep -q 'Command dispatched to MainActivity' "$SERVICE"
           grep -q 'terminal ACK is deferred until Android state verification' "$SERVICE"
           ! grep -q 'DeviceActions.lock(' "$SERVICE"
