@@ -15,6 +15,23 @@ for path in (service_path, gradle_path):
         raise SystemExit(f"Missing required generated Android file: {path}")
 
 service = service_path.read_text(encoding="utf-8")
+
+# Route incoming command pushes through the hardened processor. Keep the special
+# lock-message refresh path above this point unchanged.
+handler_start_marker = '        val commandId = data["commandId"] ?: return'
+handler_end_marker = '\n    }\n    /** Retry final ACKs'
+if service.count(handler_start_marker) != 1 or service.count(handler_end_marker) != 1:
+    raise SystemExit("Expected exactly one original FCM command-dispatch block.")
+handler_start = service.index(handler_start_marker)
+handler_end = service.index(handler_end_marker, handler_start)
+if handler_end <= handler_start:
+    raise SystemExit("Original FCM command-dispatch boundaries are invalid.")
+dispatch = '''        val commandId = data["commandId"] ?: return
+        val pushedDeviceId = data["deviceId"] ?: return
+        val pushedAction = data["action"] ?: return
+        processServerCommand(prefs, pushedDeviceId, commandId, pushedAction)'''
+service = service[:handler_start] + dispatch + service[handler_end:]
+
 start_marker = "    /** Claim and execute a command using the authenticated Render API. */"
 end_marker = "    private fun registerToken(prefs: Prefs, fcmToken: String) {"
 if service.count(end_marker) != 1:
