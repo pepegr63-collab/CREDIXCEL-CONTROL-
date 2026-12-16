@@ -375,7 +375,7 @@ helpers = """    private fun prefetchOfflineUnlockAuthorization() {
             "La autorización pertenece a otro bloqueo."
         }
         prefs.clearOfflinePinFailures()
-        releaseWithOfflineAuthorization(rawToken)
+        return releaseWithOfflineAuthorization(rawToken)
     }
 
 """
