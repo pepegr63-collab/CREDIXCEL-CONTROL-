@@ -17,9 +17,16 @@ for path in (service_path, gradle_path):
 service = service_path.read_text(encoding="utf-8")
 start_marker = "    /** Claim and execute a command using the authenticated Render API. */"
 end_marker = "    private fun registerToken(prefs: Prefs, fcmToken: String) {"
-if service.count(start_marker) != 1 or service.count(end_marker) != 1:
-    raise SystemExit("Expected exactly one generated FCM command processor and registerToken anchor.")
-start = service.index(start_marker)
+if service.count(end_marker) != 1:
+    raise SystemExit("Expected exactly one generated registerToken anchor.")
+has_processor = service.count("private fun processServerCommand(") == 1
+if service.count("private fun processServerCommand(") > 1:
+    raise SystemExit("Multiple generated FCM command processors found; refusing ambiguous patch.")
+if has_processor and service.count(start_marker) != 1:
+    raise SystemExit("Existing FCM processor has an unexpected documentation anchor.")
+if not has_processor and service.count(start_marker) != 0:
+    raise SystemExit("Unexpected FCM processor marker without its function declaration.")
+start = service.index(start_marker) if has_processor else service.index(end_marker)
 end = service.index(end_marker, start)
 if end <= start:
     raise SystemExit("FCM command processor boundaries are invalid.")
