@@ -63,7 +63,7 @@ jobs:
           if (source.includes("offline.token AS offline_unlock_token")) {
             throw new Error('The admin device listing must not expose the signed JWT.');
           }
-          if (/d\\.offline_unlock_token(?!_id)/.test(panel) || panel.includes("offlineUnlockToken")) {
+          if (/d\.offline_unlock_token(?!_id)/.test(panel) || panel.includes("offlineUnlockToken")) {
             throw new Error('The admin panel must show the six-digit PIN, not the signed JWT.');
           }
           for (const marker of ["d.offline_unlock_pin", "Copiar PIN de seis dígitos", "offlineUnlockPin"]) {
