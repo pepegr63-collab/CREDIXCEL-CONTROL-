@@ -14,17 +14,22 @@ jobs:
       - uses: actions/checkout@v4
       - name: Extract Android source archive
         run: unzip -q CREDIXCEL-Control-fixed7-sin-bloqueos.zip -d buildsrc
+      - name: Extract fixed11 source archive
+        run: unzip -q CREDIXCEL-Control-fixed11-fcm-patch.zip -d buildsrc-fixed11
       - name: Print Android integration anchors
         shell: bash
         run: |
           set -euo pipefail
-          ROOT=buildsrc/CREDIXCEL-Control/android/app/src/main
+          for PROJECT in buildsrc/CREDIXCEL-Control buildsrc-fixed11/CREDIXCEL-Control; do
+          echo "######## PROJECT $PROJECT ########"
+          ROOT="$PROJECT/android/app/src/main"
           for f in \
             "$ROOT/java/com/credixcel/control/MainActivity.kt" \
             "$ROOT/java/com/credixcel/control/data/Prefs.kt" \
             "$ROOT/java/com/credixcel/control/network/Api.kt" \
             "$ROOT/java/com/credixcel/control/device/DeviceActions.kt" \
-            "buildsrc/CREDIXCEL-Control/android/app/build.gradle.kts"; do
+            "$PROJECT/android/app/build.gradle.kts"; do
             echo "===== $f ====="
-            sed -n '1,260p' "$f"
+            sed -n '1,320p' "$f"
+          done
           done
