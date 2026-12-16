@@ -28,7 +28,7 @@ if not has_processor and service.count(start_marker) != 0:
     raise SystemExit("Unexpected FCM processor marker without its function declaration.")
 start = service.index(start_marker) if has_processor else service.index(end_marker)
 end = service.index(end_marker, start)
-if end <= start:
+if has_processor and end <= start:
     raise SystemExit("FCM command processor boundaries are invalid.")
 
 replacement = r'''    /** Claim, execute and always report a terminal result for a claimed command. */
