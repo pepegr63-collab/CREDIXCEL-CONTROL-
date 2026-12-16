@@ -148,11 +148,19 @@ prefs_addition = """    var offlineUnlockToken: String?
 prefs = replace_once(prefs, prefs_anchor, prefs_addition + prefs_anchor, "Prefs.deviceId insertion")
 
 # Remove the cached PIN/token pair in the same durable commit that consumes the JTI.
-complete_anchor = """            .putBoolean("offline_unlock_in_progress", false)
+complete_anchor = """        val saved = p.edit()
+            .putStringSet("consumed_offline_unlock_jtis", credentialSeen)
+            .putString("pending_offline_unlock_token", rawToken)
+            .putBoolean("manual_unlock_pending_sync", true)
+            .putBoolean("offline_unlock_in_progress", false)
             .putBoolean("protection_active", false)
             .commit()
 """
-complete_replacement = """            .putBoolean("offline_unlock_in_progress", false)
+complete_replacement = """        val saved = p.edit()
+            .putStringSet("consumed_offline_unlock_jtis", credentialSeen)
+            .putString("pending_offline_unlock_token", rawToken)
+            .putBoolean("manual_unlock_pending_sync", true)
+            .putBoolean("offline_unlock_in_progress", false)
             .putBoolean("protection_active", false)
             .remove("offline_unlock_token")
             .remove("offline_unlock_pin")
