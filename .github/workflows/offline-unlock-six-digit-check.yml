@@ -51,7 +51,7 @@ jobs:
             "app.post('/api/device/offline-unlock/pending'",
             "crypto.createHmac('sha256', privatePem)",
             "padStart(6, '0')",
-            "device.offline_unlock_pin"
+            "offline_unlock_pin:"
           ]) {
             if (!source.includes(marker)) throw new Error('Missing expected backend marker: ' + marker);
           }
