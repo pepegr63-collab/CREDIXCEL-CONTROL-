@@ -886,7 +886,9 @@ app.post('/api/device/offline-unlock/pending', async (req, res, next) => {
     }
     const latest = await pool.query(
       `SELECT id, action FROM device_commands
-       WHERE device_id=$1 AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE') AND status='EXECUTED'
+       WHERE device_id=$1
+         AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
+         AND status IN ('SENT','PROCESSING','EXECUTED')
        ORDER BY created_at DESC, id DESC LIMIT 1`,
       [deviceId]
     );
@@ -1242,7 +1244,6 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
       pending.id AS pending_command_id,
       pending.action AS pending_command_action,
       pending.status AS pending_command_status,
-      offline.token AS offline_unlock_token,
       offline.token_id AS offline_unlock_token_id,
       offline.created_at AS offline_unlock_created_at
       FROM devices d
@@ -1268,7 +1269,7 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
         WHERE entity='device' AND entity_id=d.id AND action='DEVICE_ENROLLED'
       ) enrollment ON TRUE
       LEFT JOIN LATERAL (
-        SELECT token, token_id, created_at
+        SELECT token_id, created_at
         FROM device_offline_unlocks
         WHERE device_id=d.id AND status='ISSUED'
         ORDER BY created_at DESC, id DESC LIMIT 1
