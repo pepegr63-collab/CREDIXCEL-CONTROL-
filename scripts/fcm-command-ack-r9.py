@@ -16,6 +16,44 @@ for path in (service_path, gradle_path):
 
 service = service_path.read_text(encoding="utf-8")
 
+# Ensure a persisted FCM command is processed when Android reuses MainActivity
+# through SINGLE_TOP/CLEAR_TOP. This is essential when background activity launch
+# is denied and the user opens the CREDIXCEL command notification.
+main_path = root / "android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+if not main_path.is_file():
+    raise SystemExit(f"Missing required generated Android file: {main_path}")
+main = main_path.read_text(encoding="utf-8")
+old_on_new_intent = '''    override fun onNewIntent(newIntent: Intent) {
+        super.onNewIntent(newIntent)
+        setIntent(newIntent)
+        if (newIntent.getBooleanExtra("credixcel_boot_recovery", false)) {
+            bootTraceSession = true
+            credixcelBootTiming("MAIN_ON_NEW_INTENT " + bootTraceSnapshot())
+        } else if (bootTraceSession) {
+            credixcelBootTiming("MAIN_ON_NEW_INTENT_NON_BOOT " + bootTraceSnapshot())
+        }
+    }'''
+new_on_new_intent = '''    override fun onNewIntent(newIntent: Intent) {
+        super.onNewIntent(newIntent)
+        setIntent(newIntent)
+        if (newIntent.getBooleanExtra("credixcel_boot_recovery", false)) {
+            bootTraceSession = true
+            credixcelBootTiming("MAIN_ON_NEW_INTENT " + bootTraceSnapshot())
+        } else if (bootTraceSession) {
+            credixcelBootTiming("MAIN_ON_NEW_INTENT_NON_BOOT " + bootTraceSnapshot())
+        }
+        if (::prefs.isInitialized && !prefs.pendingCommandId.isNullOrBlank()) {
+            Log.i("CREDIXCEL-FCM", "Processing persisted command from onNewIntent; commandId=" + prefs.pendingCommandId)
+            processPendingCommand()
+        }
+    }'''
+if main.count(old_on_new_intent) == 1:
+    main = main.replace(old_on_new_intent, new_on_new_intent, 1)
+elif main.count(new_on_new_intent) == 1:
+    pass
+else:
+    raise SystemExit("Expected exactly one MainActivity.onNewIntent block; refusing ambiguous patch.")
+
 # Route incoming command pushes through the hardened processor. Keep the special
 # lock-message refresh path above this point unchanged.
 handler_start_marker = '        val commandId = data["commandId"] ?: return'
@@ -168,7 +206,7 @@ if len(code_matches) != 1 or len(name_matches) != 1:
 gradle = re.sub(r'(?m)^(\s*versionCode\s*=\s*)75\s*$', r'\g<1>76', gradle, count=1)
 gradle = re.sub(
     r'(?m)^(\s*versionName\s*=\s*)"1\.4\.11-offline-unlock-r8-six-digit"\s*$',
-    r'\g<1>"1.4.11-offline-unlock-r9-fcm-ack"',
+    r'\g<1>"1.4.11-offline-unlock-r10-unlock-resume"',
     gradle,
     count=1
 )
@@ -193,4 +231,4 @@ print("PASS: FCM claim failures are logged with command ID.")
 print("PASS: LOCK_DEVICE and UNLOCK_DEVICE retain Activity-based verified execution and defer terminal ACK.")
 print("PASS: PING and immediate commands use the existing idempotent ACK retry helper.")
 print("PASS: LOCK_DEVICE keeps Device Owner policy setup and MainActivity Lock Task verification.")
-print("PASS: versionCode=76 versionName=1.4.11-offline-unlock-r9-fcm-ack")
+print("PASS: versionCode=77 versionName=1.4.11-offline-unlock-r10-unlock-resume")
