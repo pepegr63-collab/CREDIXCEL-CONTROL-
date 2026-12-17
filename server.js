@@ -1803,3 +1803,5 @@ initDb()
     process.exit(1);
   });
 
+
+// r10 recovery: pending UNLOCK does not invalidate an issued authorization for the last confirmed LOCK.
