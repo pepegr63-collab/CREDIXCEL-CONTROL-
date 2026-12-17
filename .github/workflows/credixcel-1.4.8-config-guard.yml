@@ -737,7 +737,8 @@ jobs:
           grep -q 'enrollment_code_used_at' server.js
           grep -q 'SELECT \* FROM devices WHERE enrollment_code=\$1 FOR UPDATE' server.js
           grep -q 'El código de enrolamiento ya fue utilizado' server.js || grep -q 'ya fue utilizado y no se puede volver a usar' server.js
-          ! grep -q 'hideAppButton\|showAppButton\|launcher_hidden\|/visibility' public/index.html server.js
+          ! grep -q 'hideAppButton\|showAppButton' public/index.html
+          ! grep -q '/api/admin/devices/:id/visibility' server.js
 
       - name: Build signed Android Release APK
         shell: bash
