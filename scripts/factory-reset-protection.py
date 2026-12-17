@@ -72,15 +72,29 @@ if "fun ensureFactoryResetBlocked(context: Context, reason: String): Boolean" no
 if "manager.getUserRestrictions(component)" not in device or "hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)" not in device:
     raise SystemExit("Falta la verificación de política por administrador y efectiva.")
 
-old_unlock = """        val uninstall = applyUninstallPolicy(context, false)
-        // DISALLOW_FACTORY_RESET remains active even while the device is ACTIVE/unlocked.
-        // Only a separately authenticated administrator reset-authorization flow may lift it.
-        val reset = applyFactoryResetPolicy(context, true)"""
-if old_unlock not in device:
-    raise SystemExit("La protección de desbloqueo r10 no coincide; no se modifica releaseFinancingProtection.")
-device = device.replace(old_unlock, """        val uninstall = applyUninstallPolicy(context, false)
-        // Ordinary unlock never clears the customer's factory-reset restriction.
-        val reset = ensureFactoryResetBlocked(context, "AUTHENTICATED_UNLOCK")""", 1)
+# Normalize the release method regardless of whether the base source is r9 or r10.
+release_start = device.find("fun releaseFinancingProtection(context: Context): Boolean")
+if release_start < 0:
+    raise SystemExit("No se encontró releaseFinancingProtection.")
+release_end = device.find("\\n    }", release_start)
+if release_end < 0:
+    raise SystemExit("No se pudo delimitar releaseFinancingProtection.")
+release_body = device[release_start:release_end]
+if "applyFactoryResetPolicy(context, false)" in release_body:
+    release_body = release_body.replace(
+        "applyFactoryResetPolicy(context, false)",
+        'ensureFactoryResetBlocked(context, "AUTHENTICATED_UNLOCK")',
+        1
+    )
+elif "applyFactoryResetPolicy(context, true)" in release_body:
+    release_body = release_body.replace(
+        "applyFactoryResetPolicy(context, true)",
+        'ensureFactoryResetBlocked(context, "AUTHENTICATED_UNLOCK")',
+        1
+    )
+elif 'ensureFactoryResetBlocked(context, "AUTHENTICATED_UNLOCK")' not in release_body:
+    raise SystemExit("releaseFinancingProtection no contiene una llamada reconocida a la política de restablecimiento.")
+device = device[:release_start] + release_body + device[release_end:]
 
 main = main_file.read_text(encoding="utf-8")
 marker = """        if (!::prefs.isInitialized) return
