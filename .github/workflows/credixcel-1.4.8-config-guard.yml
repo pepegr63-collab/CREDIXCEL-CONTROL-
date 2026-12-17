@@ -735,6 +735,8 @@ jobs:
           grep -q 'registeredAndroidId' server.js
           grep -q 'DEVICE_OFFLINE_UNLOCK_ANDROID_ID_MISMATCH' server.js
           grep -q 'enrollment_code_used_at' server.js
+          grep -q 'DEVICE_ENROLLMENT_RETRY_REPLAYED' server.js
+          grep -q 'retryAndroidId === enrolledAndroidId' server.js
           grep -q 'SELECT \* FROM devices WHERE enrollment_code=\$1 FOR UPDATE' server.js
           grep -q 'El código de enrolamiento ya fue utilizado' server.js || grep -q 'ya fue utilizado y no se puede volver a usar' server.js
           ! grep -q 'hideAppButton\|showAppButton' public/index.html
