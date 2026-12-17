@@ -673,6 +673,23 @@ jobs:
           grep -q 'offlinePinStatus' "$MAIN"
           grep -q "pending_command_action === 'UNLOCK_DEVICE'" server.js
 
+      - name: Set recovery release version (1.4.11-r10)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$PROJECT_DIR/android/app/build.gradle.kts" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          if "versionCode = 76" not in s or 'versionName = "1.4.11-offline-unlock-r9-fcm-ack"' not in s:
+              raise SystemExit("Unexpected base version; refusing to overwrite")
+          s = s.replace("versionCode = 76", "versionCode = 77", 1)
+          s = s.replace('versionName = "1.4.11-offline-unlock-r9-fcm-ack"', 'versionName = "1.4.11-offline-unlock-r10-recovery"', 1)
+          p.write_text(s)
+          PY
+          grep -q 'versionCode = 77' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r10-recovery' "$PROJECT_DIR/android/app/build.gradle.kts"
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
