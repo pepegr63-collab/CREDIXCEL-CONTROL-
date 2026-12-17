@@ -1,4 +1,4 @@
-name: CREDIXCEL 1.4.9 enrollment auto-confirm retry build
+name: CREDIXCEL 1.4.11 offline unlock r11 factory reset guard
 # Rebuild isolated branch after offline manual unlock retry hardening
 
 on:
@@ -664,11 +664,19 @@ jobs:
           set -euo pipefail
           python3 scripts/fcm-command-ack-r9.py "$PROJECT_DIR"
 
-      - name: Keep Android Settings factory reset blocked after unlock
+      - name: Reapply and verify Android factory reset restriction on resume and boot
         shell: bash
         run: |
           set -euo pipefail
           python3 scripts/factory-reset-protection.py "$PROJECT_DIR"
+          DEVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
+          MAIN="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          BOOT="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/boot/CredixcelBootReceiver.kt"
+          grep -q 'ensureFactoryResetBlocked(context, reason)' "$DEVICE"
+          grep -q 'getUserRestrictions(component)' "$DEVICE"
+          grep -q 'hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)' "$DEVICE"
+          grep -q 'ensureFactoryResetBlocked(this, "MAIN_ON_RESUME")' "$MAIN"
+          grep -q 'ensureFactoryResetBlocked(context, "BOOT:$action")' "$BOOT"
           SERVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt"
           grep -q 'Command claim failed' "$SERVICE"
           grep -q 'processServerCommand(prefs, pushedDeviceId, commandId, pushedAction)' "$SERVICE"
@@ -693,12 +701,12 @@ jobs:
           s = p.read_text()
           if "versionCode = 76" not in s or 'versionName = "1.4.11-offline-unlock-r9-fcm-ack"' not in s:
               raise SystemExit("Unexpected base version; refusing to overwrite")
-          s = s.replace("versionCode = 76", "versionCode = 77", 1)
-          s = s.replace('versionName = "1.4.11-offline-unlock-r9-fcm-ack"', 'versionName = "1.4.11-offline-unlock-r10-recovery"', 1)
+          s = s.replace("versionCode = 76", "versionCode = 78", 1)
+          s = s.replace('versionName = "1.4.11-offline-unlock-r9-fcm-ack"', 'versionName = "1.4.11-offline-unlock-r11-reset-guard"', 1)
           p.write_text(s)
           PY
-          grep -q 'versionCode = 77' "$PROJECT_DIR/android/app/build.gradle.kts"
-          grep -q '1.4.11-offline-unlock-r10-recovery' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q 'versionCode = 78' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r11-reset-guard' "$PROJECT_DIR/android/app/build.gradle.kts"
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -750,7 +758,7 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='77' versionName='1\\.4\\.11-offline-unlock-r10-recovery'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='78' versionName='1\\.4\\.11-offline-unlock-r11-reset-guard'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           PROD_PUB='MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqI1GhvHW7gabxG0HskRuWJJjc9UhNtBy+6YqQRutix0H8yecN3UEBJOFapvdf+I6skBAdHdEG65j1iSxbKaTnuGnqmplkxN1Maty4B4USUTPOHfhFDO0eapHEZIACHy1108PLPdCBoxLdbqhCC70iMaBTc2mVyKqu0rpj+9GxPkIAvmi8cIV7fiSP/gSZKOUHzlhxTO4Cd4t8sxMjdoBS7RqT4C75mvU0IFHsdQta1cOQQrJi7V5sxq9KpEeumYqDsQ/b7r60OUdkSE7Rficd0iAQ8A3LNNl+xll/XjE6P6ccRP2k3xcvrAEIWZ+oLr7s37SWAv2+fDECp06qOWRLQIDAQAB'
           DEX_DIR="$RUNNER_TEMP/credixcel-dex"
@@ -768,6 +776,6 @@ jobs:
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.11-offline-unlock-r10-recovery
+          name: CREDIXCEL-Control-1.4.11-offline-unlock-r11-reset-guard
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
