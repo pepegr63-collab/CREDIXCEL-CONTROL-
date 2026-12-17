@@ -663,6 +663,7 @@ jobs:
           grep -q 'processServerCommand(prefs, pushedDeviceId, commandId, pushedAction)' "$SERVICE"
           grep -q 'Command dispatched to MainActivity' "$SERVICE"
           grep -q 'terminal ACK is deferred until Android state verification' "$SERVICE"
+          grep -q 'Processing persisted command from onNewIntent' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
           ! grep -q 'DeviceActions.lock(' "$SERVICE"
           grep -q 'versionCode = 77' "$PROJECT_DIR/android/app/build.gradle.kts"
           grep -q '1.4.11-offline-unlock-r10-unlock-resume' "$PROJECT_DIR/android/app/build.gradle.kts"
