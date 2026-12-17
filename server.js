@@ -190,6 +190,8 @@ async function initDb() {
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_complete BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_owner_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_completed_at TEXT;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_code_used_at TEXT;
+    UPDATE devices SET enrollment_code_used_at=COALESCE(enrollment_code_used_at,enrollment_completed_at,updated_at,now()) WHERE enrollment_complete=TRUE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS launcher_hidden BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS config_password_salt TEXT;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS config_password_hash TEXT;
@@ -411,44 +413,6 @@ app.post('/api/device/config/verify', async (req, res, next) => {
   }
 });
 
-app.post('/api/admin/devices/:id/visibility', admin, async (req, res, next) => {
-  try {
-    const visible = req.body?.visible;
-    if (typeof visible !== 'boolean') return res.status(400).json({ error: 'visible debe ser true o false.' });
-    if (!firebaseMessaging) return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado.' });
-    const found = await pool.query('SELECT id, fcm_token, enrollment_complete FROM devices WHERE id=$1', [req.params.id]);
-    const device = found.rows[0];
-    if (!device) return res.status(404).json({ error: 'Equipo no encontrado.' });
-    if (!device.enrollment_complete || !device.fcm_token) {
-      return res.status(409).json({ error: 'Se requiere enrolamiento confirmado y token FCM registrado.' });
-    }
-    const action = visible ? 'SHOW_APP' : 'HIDE_APP';
-    const pending = await pool.query(
-      "SELECT id FROM device_commands WHERE device_id=$1 AND action IN ('HIDE_APP','SHOW_APP') AND status IN ('SENT','PROCESSING') LIMIT 1",
-      [device.id]
-    );
-    if (pending.rowCount) return res.status(409).json({ error: 'Ya existe una orden de visibilidad pendiente.' });
-    const commandId = id();
-    await pool.query(
-      'INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at) VALUES($1,$2,$3,$4,$5,$5)',
-      [commandId, device.id, action, 'SENT', now()]
-    );
-    try {
-      await firebaseMessaging.send({
-        token: device.fcm_token,
-        data: { commandId, deviceId: device.id, action },
-        android: { priority: 'high' }
-      });
-      await audit(visible ? 'DEVICE_APP_SHOW_SENT' : 'DEVICE_APP_HIDE_SENT', 'device', device.id, commandId);
-      res.json({ queued: true, commandId, action, message: visible ? 'Orden para mostrar el icono enviada.' : 'Orden para ocultar el icono enviada.' });
-    } catch (sendError) {
-      await pool.query("UPDATE device_commands SET status='FAILED', completed_at=$1, result=$2 WHERE id=$3",
-        [now(), String(sendError.message).slice(0, 500), commandId]);
-      throw sendError;
-    }
-  } catch (e) { next(e); }
-});
-
 app.post('/api/admin/devices/:id/recovery-code', admin, async (req, res, next) => {
   try {
     const found = await pool.query(
@@ -593,28 +557,63 @@ app.post('/api/device/recovery/claim', async (req, res, next) => {
 });
 
 app.post('/api/device/enroll', async (req, res, next) => {
+  const client = await pool.connect();
   try {
     const { enrollmentCode, deviceName, androidId } = req.body || {};
-    const result = await pool.query('SELECT * FROM devices WHERE enrollment_code=$1', [enrollmentCode]);
-    const row = result.rows[0];
-    if (!row) return res.status(404).json({ error: 'Invalid enrollment code' });
-    if (row.enrollment_complete) return res.status(409).json({ error: 'Este equipo ya completó su enrolamiento. La configuración está protegida y no se puede volver a enrolar.' });
-    const token = crypto.randomBytes(32).toString('hex');
-    await pool.query(
-      'UPDATE devices SET device_token=$1,device_name=$2,android_id=$3,updated_at=$4 WHERE id=$5',
-      [token, deviceName || null, androidId || null, now(), row.id]
+    if (!enrollmentCode || typeof enrollmentCode !== 'string') {
+      return res.status(400).json({ error: 'El código de enrolamiento es obligatorio.' });
+    }
+    await client.query('BEGIN');
+    const result = await client.query(
+      'SELECT * FROM devices WHERE enrollment_code=$1 FOR UPDATE',
+      [enrollmentCode.trim().toUpperCase()]
     );
-    await audit('DEVICE_ENROLLED', 'device', row.id, deviceName || '');
+    const row = result.rows[0];
+    if (!row) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Código de enrolamiento inválido.' });
+    }
+    if (row.enrollment_code_used_at) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Este código de enrolamiento ya fue utilizado y no se puede volver a usar.' });
+    }
+    if (row.enrollment_complete) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Este equipo ya completó su enrolamiento. La configuración está protegida y no se puede volver a enrolar.' });
+    }
+    const token = crypto.randomBytes(32).toString('hex');
+    const enrolledAt = now();
+    const updated = await client.query(
+      `UPDATE devices
+       SET device_token=$1, device_name=$2, android_id=$3,
+           enrollment_code_used_at=$4, updated_at=$4
+       WHERE id=$5 AND enrollment_code_used_at IS NULL AND enrollment_complete=FALSE
+       RETURNING id`,
+      [token, deviceName || null, androidId || null, enrolledAt, row.id]
+    );
+    if (!updated.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'El código ya fue consumido por otro intento de enrolamiento.' });
+    }
+    await client.query(
+      'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+      [id(), 'DEVICE_ENROLLED', 'device', row.id, deviceName || '', enrolledAt]
+    );
+    await client.query('COMMIT');
     const lockMessage = await getGlobalLockMessage();
     res.json({
       deviceId: row.id, deviceToken: token, status: row.status,
       message: row.message || '', lockMessage,
-      lockMessageText: [lockMessage.screenTitle, lockMessage.title, lockMessage.body, lockMessage.instructions].join('\n'),
+      lockMessageText: [lockMessage.screenTitle, lockMessage.title, lockMessage.body, lockMessage.instructions].join('\\n'),
       uninstallBlocked: Boolean(row.uninstall_blocked)
     });
-  } catch (e) { next(e); }
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    next(e);
+  } finally {
+    client.release();
+  }
 });
-
 
 app.post('/api/device/fcm-token', async (req, res, next) => {
   try {
