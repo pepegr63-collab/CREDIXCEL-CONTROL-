@@ -450,3 +450,5 @@ print("PASS: five failed attempts trigger a persistent 15-minute lockout.")
 print("PASS: cached PIN/token are removed atomically when the offline unlock is consumed.")
 print("PASS: r7 atomic WorkManager synchronization is preserved.")
 print("PASS: versionCode=75 versionName=1.4.11-offline-unlock-r8-six-digit")
+
+# Recovery r10: expose a retry action and retain clear UI diagnostics when PIN prefetch fails.
