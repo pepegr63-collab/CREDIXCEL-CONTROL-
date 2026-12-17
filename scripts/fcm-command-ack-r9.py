@@ -203,7 +203,7 @@ if len(code_matches) != 1 or len(name_matches) != 1:
     raise SystemExit(
         f"Unexpected base version; versionCode matches={len(code_matches)}, versionName matches={len(name_matches)}"
     )
-gradle = re.sub(r'(?m)^(\s*versionCode\s*=\s*)75\s*$', r'\g<1>76', gradle, count=1)
+gradle = re.sub(r'(?m)^(\s*versionCode\s*=\s*)75\s*$', r'\g<1>77', gradle, count=1)
 gradle = re.sub(
     r'(?m)^(\s*versionName\s*=\s*)"1\.4\.11-offline-unlock-r8-six-digit"\s*$',
     r'\g<1>"1.4.11-offline-unlock-r10-unlock-resume"',
