@@ -128,15 +128,6 @@ jobs:
           test -n "$PROJECT"
           echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
 
-      - name: Inspect DeviceActions financing restriction implementation
-        shell: bash
-        run: |
-          set -euo pipefail
-          DEVICE_ACTIONS="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
-          test -f "$DEVICE_ACTIONS"
-          grep -n -A100 -B8 "fun applyFinancingProtection" "$DEVICE_ACTIONS"
-          grep -n -A80 -B8 "fun releaseFinancingProtection" "$DEVICE_ACTIONS"
-
       - name: Restore Android release signing key
         shell: bash
         env:
@@ -429,6 +420,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/fixed12-recovery-unlock.py "$PROJECT_DIR"
+
+      - name: Keep Android Settings factory reset blocked after unlock
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/factory-reset-protection.py "$PROJECT_DIR"
 
       - name: Add editable CREDIXCEL screen header (1.4.4)
         shell: bash
