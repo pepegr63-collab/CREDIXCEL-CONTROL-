@@ -888,7 +888,7 @@ app.post('/api/device/offline-unlock/pending', async (req, res, next) => {
       `SELECT id, action FROM device_commands
        WHERE device_id=$1
          AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
-         AND status IN ('SENT','PROCESSING','EXECUTED')
+         AND status='EXECUTED'
        ORDER BY created_at DESC, id DESC LIMIT 1`,
       [deviceId]
     );
@@ -1279,7 +1279,12 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
     `);
     res.json(r.rows.map(({ config_password_salt, config_password_hash, ...device }) => ({
       ...device,
-      offline_unlock_pin: device.status === 'LOCKED' && !device.pending_command_id && device.offline_unlock_token_id
+      // Keep the same issued PIN visible while a remote UNLOCK is pending.
+      // Android independently verifies that the latest executed command is this LOCK.
+      // The signed JWT remains private to the device and is never exposed in the panel.
+      offline_unlock_pin: device.status === 'LOCKED' &&
+        (!device.pending_command_id || device.pending_command_action === 'UNLOCK_DEVICE') &&
+        device.offline_unlock_token_id
         ? deriveOfflineUnlockPin(device.id, device.offline_unlock_token_id) : null,
       config_password_configured: Boolean(config_password_hash && config_password_salt)
     })));
