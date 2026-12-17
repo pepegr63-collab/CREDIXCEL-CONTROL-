@@ -664,8 +664,8 @@ jobs:
           grep -q 'Command dispatched to MainActivity' "$SERVICE"
           grep -q 'terminal ACK is deferred until Android state verification' "$SERVICE"
           ! grep -q 'DeviceActions.lock(' "$SERVICE"
-          grep -q 'versionCode = 76' "$PROJECT_DIR/android/app/build.gradle.kts"
-          grep -q '1.4.11-offline-unlock-r9-fcm-ack' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q 'versionCode = 77' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r10-unlock-resume' "$PROJECT_DIR/android/app/build.gradle.kts"
 
       - name: Export generated Android source for lock-task review
         if: success()
@@ -718,7 +718,7 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='76' versionName='1\\.4\\.11-offline-unlock-r9-fcm-ack'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='77' versionName='1\\.4\\.11-offline-unlock-r10-unlock-resume'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           PROD_PUB='MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqI1GhvHW7gabxG0HskRuWJJjc9UhNtBy+6YqQRutix0H8yecN3UEBJOFapvdf+I6skBAdHdEG65j1iSxbKaTnuGnqmplkxN1Maty4B4USUTPOHfhFDO0eapHEZIACHy1108PLPdCBoxLdbqhCC70iMaBTc2mVyKqu0rpj+9GxPkIAvmi8cIV7fiSP/gSZKOUHzlhxTO4Cd4t8sxMjdoBS7RqT4C75mvU0IFHsdQta1cOQQrJi7V5sxq9KpEeumYqDsQ/b7r60OUdkSE7Rficd0iAQ8A3LNNl+xll/XjE6P6ccRP2k3xcvrAEIWZ+oLr7s37SWAv2+fDECp06qOWRLQIDAQAB'
           DEX_DIR="$RUNNER_TEMP/credixcel-dex"
@@ -736,6 +736,6 @@ jobs:
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.11-offline-unlock-r9-fcm-ack
+          name: CREDIXCEL-Control-1.4.11-offline-unlock-r10-unlock-resume
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
