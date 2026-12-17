@@ -332,7 +332,7 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       d.enrollment_code, d.imei_1, d.imei_2, d.contract_status, d.unlock_ready,
       d.enrollment_complete, d.device_owner_confirmed,
       d.pending_command_id, d.pending_command_action, d.pending_command_status,
-      d.launcher_hidden, d.config_password_configured, d.offline_unlock_token_id, d.offline_unlock_pin
+      d.config_password_configured, d.offline_unlock_token_id, d.offline_unlock_pin
     ])]);
     if (renderKey === lastDevicesRenderKey) {
       if (refreshContractOptions) await loadContractOptions();
@@ -616,8 +616,6 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
         info,
         recoveryButton,
         pingButton,
-        hideAppButton,
-        showAppButton,
         passwordTitle,
         passwordStatus,
         configPassword,
