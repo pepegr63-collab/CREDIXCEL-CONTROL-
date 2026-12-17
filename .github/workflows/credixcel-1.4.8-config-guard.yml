@@ -672,7 +672,7 @@ jobs:
           DEVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
           MAIN="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
           BOOT="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/boot/CredixcelBootReceiver.kt"
-          grep -q 'ensureFactoryResetBlocked(context, reason)' "$DEVICE"
+          grep -q 'fun ensureFactoryResetBlocked(context: Context, reason: String)' "$DEVICE"
           grep -q 'getUserRestrictions(component)' "$DEVICE"
           grep -q 'hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)' "$DEVICE"
           grep -q 'ensureFactoryResetBlocked(this, "MAIN_ON_RESUME")' "$MAIN"
@@ -690,7 +690,7 @@ jobs:
           grep -q 'offlinePinStatus' "$MAIN"
           grep -q "pending_command_action === 'UNLOCK_DEVICE'" server.js
 
-      - name: Set recovery release version (1.4.11-r10)
+      - name: Set recovery release version (1.4.11-r11)
         shell: bash
         run: |
           set -euo pipefail
