@@ -192,7 +192,7 @@ main = replace_once(
 main = replace_once(
     main,
     "    private var offlineUnlockSyncInProgress = false\n",
-    "    private var offlineUnlockSyncInProgress = false\n    private var offlineUnlockPrefetchInProgress = false\n    private var offlinePinAvailable by mutableStateOf(false)\n",
+    "    private var offlineUnlockSyncInProgress = false\n    private var offlineUnlockPrefetchInProgress = false\n    private var offlinePinAvailable by mutableStateOf(false)\n    private var offlinePinStatus by mutableStateOf(\"Todavía no se ha preparado el PIN.\")\n",
     "offline PIN activity state"
 )
 main = replace_once(
@@ -281,10 +281,14 @@ new_ui = """                    var offlinePin by remember { mutableStateOf("") 
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                         ) { Text("Desbloquear sin conexión") }
                     } else {
-                        Text(
-                            "El PIN de seis dígitos se prepara automáticamente cuando el equipo confirma el bloqueo y tiene conexión. Si aún no aparece, conecta el equipo a internet y vuelve a esta pantalla.",
-                            modifier = Modifier.padding(top = 18.dp)
-                        )
+                        Text(offlinePinStatus, modifier = Modifier.padding(top = 18.dp))
+                        Button(
+                            onClick = { prefetchOfflineUnlockAuthorization() },
+                            enabled = !offlineUnlockPrefetchInProgress,
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                        ) {
+                            Text(if (offlineUnlockPrefetchInProgress) "Preparando PIN..." else "Reintentar preparar PIN")
+                        }
                     }
                     if (offlineUnlockMessage.isNotBlank()) Text(offlineUnlockMessage, modifier = Modifier.padding(top = 8.dp))
 """
@@ -300,6 +304,7 @@ helpers = """    private fun prefetchOfflineUnlockAuthorization() {
         val deviceToken = prefs.token ?: return
         val androidId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: return
         offlineUnlockPrefetchInProgress = true
+        offlinePinStatus = "Conectando con CREDIXCEL para recuperar la autorización de este bloqueo..."
         lifecycleScope.launch {
             try {
                 val response = withContext(Dispatchers.IO) {
@@ -310,6 +315,7 @@ helpers = """    private fun prefetchOfflineUnlockAuthorization() {
                 if (!response.available) {
                     prefs.clearOfflineUnlockAuthorization()
                     offlinePinAvailable = false
+                    offlinePinStatus = "El servidor todavía no ofrece un PIN válido para este bloqueo. Comprueba la conexión y vuelve a intentarlo."
                     return@launch
                 }
                 val rawToken = response.token ?: error("El servidor no entregó la autorización firmada.")
@@ -324,15 +330,19 @@ helpers = """    private fun prefetchOfflineUnlockAuthorization() {
                     "No se pudo guardar la autorización offline."
                 }
                 offlinePinAvailable = true
+                offlinePinStatus = "PIN de seis dígitos listo para este equipo."
                 Log.i("CREDIXCEL-OFFLINE-UNLOCK", "Autorización y PIN de seis dígitos guardados para el bloqueo confirmado.")
             } catch (error: HttpException) {
                 if (error.code() == 404 || error.code() == 403 || error.code() == 409) {
                     prefs.clearOfflineUnlockAuthorization()
                     offlinePinAvailable = false
+                    offlinePinStatus = "La autorización ya no corresponde al bloqueo vigente. Solicita que se confirme un bloqueo válido y vuelve a intentar."
                 } else {
+                    offlinePinStatus = "No se pudo conectar para preparar el PIN. Revisa internet y pulsa Reintentar preparar PIN."
                     Log.w("CREDIXCEL-OFFLINE-UNLOCK", "No se pudo actualizar el PIN; se conserva la autorización local existente.", error)
                 }
             } catch (error: Exception) {
+                offlinePinStatus = "No se pudo preparar el PIN: " + (error.message ?: "error de conexión").take(180) + ". Pulsa Reintentar preparar PIN."
                 Log.w("CREDIXCEL-OFFLINE-UNLOCK", "No se pudo preparar el PIN offline.", error)
             } finally {
                 offlineUnlockPrefetchInProgress = false
