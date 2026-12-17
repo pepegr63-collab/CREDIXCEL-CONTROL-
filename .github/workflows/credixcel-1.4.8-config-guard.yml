@@ -43,6 +43,7 @@ on:
       - feature/offline-unlock-production-key-r5
       - feature/offline-unlock-six-digit-r8
       - fix/fcm-command-ack-r9
+      - fix/offline-unlock-recovery-r10
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -90,6 +91,7 @@ on:
       - 'scripts/offline-unlock-sync-atomic-r7.py'
       - 'scripts/offline-unlock-six-digit-android.py'
       - 'scripts/fcm-command-ack-r9.py'
+      - 'scripts/offline-unlock-six-digit-android.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
