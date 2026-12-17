@@ -452,3 +452,5 @@ print("PASS: r7 atomic WorkManager synchronization is preserved.")
 print("PASS: versionCode=75 versionName=1.4.11-offline-unlock-r8-six-digit")
 
 # Recovery r10: expose a retry action and retain clear UI diagnostics when PIN prefetch fails.
+
+# r10 recovery release uses versionCode 77 to install as an update over r9.
