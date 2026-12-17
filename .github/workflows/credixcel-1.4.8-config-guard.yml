@@ -421,11 +421,6 @@ jobs:
           set -euo pipefail
           python3 scripts/fixed12-recovery-unlock.py "$PROJECT_DIR"
 
-      - name: Keep Android Settings factory reset blocked after unlock
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 scripts/factory-reset-protection.py "$PROJECT_DIR"
 
       - name: Add editable CREDIXCEL screen header (1.4.4)
         shell: bash
@@ -668,6 +663,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/fcm-command-ack-r9.py "$PROJECT_DIR"
+
+      - name: Keep Android Settings factory reset blocked after unlock
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/factory-reset-protection.py "$PROJECT_DIR"
           SERVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt"
           grep -q 'Command claim failed' "$SERVICE"
           grep -q 'processServerCommand(prefs, pushedDeviceId, commandId, pushedAction)' "$SERVICE"
