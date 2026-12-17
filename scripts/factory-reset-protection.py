@@ -76,7 +76,7 @@ if "manager.getUserRestrictions(component)" not in device or "hasUserRestriction
 release_start = device.find("fun releaseFinancingProtection(context: Context): Boolean")
 if release_start < 0:
     raise SystemExit("No se encontró releaseFinancingProtection.")
-release_end = device.find("\\n    }", release_start)
+release_end = device.find("\n    }", release_start)
 if release_end < 0:
     raise SystemExit("No se pudo delimitar releaseFinancingProtection.")
 release_body = device[release_start:release_end]
