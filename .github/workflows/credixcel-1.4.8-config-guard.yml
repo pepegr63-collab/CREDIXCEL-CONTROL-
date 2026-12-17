@@ -668,6 +668,7 @@ jobs:
           ! grep -q 'DeviceActions.lock(' "$SERVICE"
           grep -q 'versionCode = 76' "$PROJECT_DIR/android/app/build.gradle.kts"
           grep -q '1.4.11-offline-unlock-r9-fcm-ack' "$PROJECT_DIR/android/app/build.gradle.kts"
+          MAIN="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
           grep -q 'Reintentar preparar PIN' "$MAIN"
           grep -q 'offlinePinStatus' "$MAIN"
           grep -q "pending_command_action === 'UNLOCK_DEVICE'" server.js
