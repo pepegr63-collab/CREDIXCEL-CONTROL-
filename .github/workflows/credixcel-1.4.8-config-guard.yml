@@ -44,6 +44,7 @@ on:
       - feature/offline-unlock-six-digit-r8
       - fix/fcm-command-ack-r9
       - fix/offline-unlock-recovery-r10
+      - feature/1.4.12-enrollment-once-reset-guard
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -52,6 +53,7 @@ on:
       - 'scripts/fixed12-locktask-fix.py'
       - 'scripts/fixed12-background-lock.py'
       - 'scripts/fixed12-recovery-unlock.py'
+      - 'scripts/factory-reset-protection.py'
       - 'scripts/fixed13-strict-kiosk.py'
       - 'scripts/fixed12-return-home-after-unlock.py'
       - 'scripts/fixed14-restore-system-home.py'
@@ -125,6 +127,15 @@ jobs:
           PROJECT="$(find "$RUNNER_TEMP/credixcel-source" -name settings.gradle.kts -printf '%h\n' | head -n 1)"
           test -n "$PROJECT"
           echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
+
+      - name: Inspect DeviceActions financing restriction implementation
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEVICE_ACTIONS="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
+          test -f "$DEVICE_ACTIONS"
+          grep -n -A100 -B8 "fun applyFinancingProtection" "$DEVICE_ACTIONS"
+          grep -n -A80 -B8 "fun releaseFinancingProtection" "$DEVICE_ACTIONS"
 
       - name: Restore Android release signing key
         shell: bash
