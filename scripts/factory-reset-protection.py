@@ -52,7 +52,20 @@ failed = [name for name, ok in checks.items() if not ok]
 if failed:
     raise SystemExit("Falló la validación: " + ", ".join(failed))
 
+main_file = root / "android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+if not main_file.is_file():
+    raise SystemExit("No se encontró MainActivity.kt")
+main = main_file.read_text(encoding="utf-8")
+old_result = "UNLOCK_SUCCESS_LOCK_TASK_EXITED_AND_POLICIES_CLEARED"
+new_result = "UNLOCK_SUCCESS_LOCK_TASK_EXITED_FACTORY_RESET_STILL_BLOCKED"
+if old_result in main:
+    main = main.replace(old_result, new_result, 1)
+elif new_result not in main:
+    raise SystemExit("No se encontró el resultado de UNLOCK para actualizar su descripción.")
+main_file.write_text(main, encoding="utf-8")
+
 device_file.write_text(source, encoding="utf-8")
 print("PASS: Android DISALLOW_FACTORY_RESET stays active after normal unlock.")
+print("PASS: unlock result explicitly reports that factory reset remains blocked.")
 print("PASS: Android Settings factory reset remains blocked for the enrolled customer.")
 print("PASS: uninstall and safe-boot policies keep their existing authenticated-unlock behavior.")
