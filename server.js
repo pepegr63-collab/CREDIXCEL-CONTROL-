@@ -574,8 +574,34 @@ app.post('/api/device/enroll', async (req, res, next) => {
       return res.status(404).json({ error: 'Código de enrolamiento inválido.' });
     }
     if (row.enrollment_code_used_at) {
+      // A lost HTTP response must not strand the same physical device after the
+      // token was committed. Permit an idempotent retry only for the same Android ID.
+      const retryAndroidId = String(androidId || '').trim();
+      const enrolledAndroidId = String(row.android_id || '').trim();
+      if (row.device_token && retryAndroidId && enrolledAndroidId &&
+          retryAndroidId === enrolledAndroidId) {
+        await client.query('ROLLBACK');
+        await audit(
+          'DEVICE_ENROLLMENT_RETRY_REPLAYED',
+          'device',
+          row.id,
+          'Se devolvieron las credenciales existentes al mismo Android ID; el código no se volvió a consumir.'
+        );
+        const lockMessage = await getGlobalLockMessage();
+        res.set('Cache-Control', 'no-store');
+        return res.json({
+          deviceId: row.id,
+          deviceToken: row.device_token,
+          status: row.status,
+          message: row.message || '',
+          lockMessage,
+          lockMessageText: [lockMessage.screenTitle, lockMessage.title, lockMessage.body, lockMessage.instructions].join('\\n'),
+          uninstallBlocked: Boolean(row.uninstall_blocked),
+          enrollmentRetry: true
+        });
+      }
       await client.query('ROLLBACK');
-      return res.status(409).json({ error: 'Este código de enrolamiento ya fue utilizado y no se puede volver a usar.' });
+      return res.status(409).json({ error: 'Este código ya fue utilizado. Solo el mismo Android enrolado puede reintentar la recepción de sus credenciales.' });
     }
     if (row.enrollment_complete) {
       await client.query('ROLLBACK');
