@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Enforce and verify Android Device Owner factory-reset restriction at startup, resume, and boot."""
 from pathlib import Path
+import re
 import sys
 
 if len(sys.argv) != 2:
@@ -72,28 +73,22 @@ if "fun ensureFactoryResetBlocked(context: Context, reason: String): Boolean" no
 if "manager.getUserRestrictions(component)" not in device or "hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)" not in device:
     raise SystemExit("Falta la verificación de política por administrador y efectiva.")
 
-# Normalize the release method regardless of whether the base source is r9 or r10.
+# Normalize the release method regardless of the exact base-source formatting.
 release_start = device.find("fun releaseFinancingProtection(context: Context): Boolean")
 if release_start < 0:
     raise SystemExit("No se encontró releaseFinancingProtection.")
-release_end = device.find("\n    }", release_start)
+release_end = device.find("\\n    }", release_start)
 if release_end < 0:
     raise SystemExit("No se pudo delimitar releaseFinancingProtection.")
 release_body = device[release_start:release_end]
-if "applyFactoryResetPolicy(context, false)" in release_body:
-    release_body = release_body.replace(
-        "applyFactoryResetPolicy(context, false)",
-        'ensureFactoryResetBlocked(context, "AUTHENTICATED_UNLOCK")',
-        1
-    )
-elif "applyFactoryResetPolicy(context, true)" in release_body:
-    release_body = release_body.replace(
-        "applyFactoryResetPolicy(context, true)",
-        'ensureFactoryResetBlocked(context, "AUTHENTICATED_UNLOCK")',
-        1
-    )
-elif 'ensureFactoryResetBlocked(context, "AUTHENTICATED_UNLOCK")' not in release_body:
-    raise SystemExit("releaseFinancingProtection no contiene una llamada reconocida a la política de restablecimiento.")
+release_body, changed = re.subn(
+    r"(?m)^(\\s*val\\s+\\w+\\s*=\\s*)applyFactoryResetPolicy\\(context,\\s*(?:false|true)\\)\\s*$",
+    r'\\1ensureFactoryResetBlocked(context, "AUTHENTICATED_UNLOCK")',
+    release_body,
+    count=1
+)
+if changed == 0 and 'ensureFactoryResetBlocked(context, "AUTHENTICATED_UNLOCK")' not in release_body:
+    raise SystemExit("No se reconoció la asignación de política reset dentro de releaseFinancingProtection: " + repr(release_body))
 device = device[:release_start] + release_body + device[release_end:]
 
 main = main_file.read_text(encoding="utf-8")
