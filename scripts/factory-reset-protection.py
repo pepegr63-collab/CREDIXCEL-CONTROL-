@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep Android Settings factory reset disabled after normal authenticated unlocks."""
+"""Enforce and verify Android Device Owner factory-reset restriction at startup, resume, and boot."""
 from pathlib import Path
 import sys
 
@@ -7,65 +7,123 @@ if len(sys.argv) != 2:
     raise SystemExit("Uso: factory-reset-protection.py PROJECT_DIR")
 
 root = Path(sys.argv[1])
-device_file = root / "android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
-if not device_file.is_file():
-    raise SystemExit("No se encontró DeviceActions.kt")
+base = root / "android/app/src/main/java/com/credixcel/control"
+device_file = base / "device/DeviceActions.kt"
+main_file = base / "MainActivity.kt"
+boot_file = base / "boot/CredixcelBootReceiver.kt"
+for p in (device_file, main_file, boot_file):
+    if not p.is_file():
+        raise SystemExit(f"No se encontró el archivo requerido: {p}")
 
-source = device_file.read_text(encoding="utf-8")
-old = """    /** Remove financing restrictions only after the server confirms device ACTIVE and contract ACTIVE. */
-    fun releaseFinancingProtection(context: Context): Boolean {
+device = device_file.read_text(encoding="utf-8")
+old_policy = """    fun applyFactoryResetPolicy(context: Context, blocked: Boolean): Boolean {
         if (!isDeviceOwner(context)) return false
-        val uninstall = applyUninstallPolicy(context, false)
-        val reset = applyFactoryResetPolicy(context, false)
-        val safeBoot = applySafeBootPolicy(context, false)
-        return uninstall && reset && safeBoot
+        return runCatching {
+            val manager = dpm(context)
+            if (blocked) {
+                manager.addUserRestriction(admin(context), UserManager.DISALLOW_FACTORY_RESET)
+            } else {
+                manager.clearUserRestriction(admin(context), UserManager.DISALLOW_FACTORY_RESET)
+            }
+        }.isSuccess
     }"""
-new = """    /** Release ordinary financing restrictions after authenticated UNLOCK, but never allow a customer factory reset. */
-    fun releaseFinancingProtection(context: Context): Boolean {
+new_policy = """    fun applyFactoryResetPolicy(context: Context, blocked: Boolean): Boolean {
         if (!isDeviceOwner(context)) return false
-        val uninstall = applyUninstallPolicy(context, false)
+        return runCatching {
+            val manager = dpm(context)
+            val component = admin(context)
+            if (blocked) {
+                manager.addUserRestriction(component, UserManager.DISALLOW_FACTORY_RESET)
+            } else {
+                manager.clearUserRestriction(component, UserManager.DISALLOW_FACTORY_RESET)
+            }
+            val adminPolicy = manager.getUserRestrictions(component)
+                .getBoolean(UserManager.DISALLOW_FACTORY_RESET, false)
+            val effectivePolicy = context.getSystemService(UserManager::class.java)
+                .hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)
+            val verified = adminPolicy == blocked && effectivePolicy == blocked
+            android.util.Log.i(
+                "CredixcelFactoryReset",
+                "policyWrite blocked=$blocked adminPolicy=$adminPolicy effectivePolicy=$effectivePolicy verified=$verified"
+            )
+            verified
+        }.getOrElse { error ->
+            android.util.Log.e("CredixcelFactoryReset", "factory reset policy write/readback failed", error)
+            false
+        }
+    }
+
+    /** Reassert the customer factory-reset restriction independently of financing lock state. */
+    fun ensureFactoryResetBlocked(context: Context, reason: String): Boolean {
+        if (!isDeviceOwner(context)) {
+            android.util.Log.w("CredixcelFactoryReset", "skip reason=$reason: Device Owner not active")
+            return false
+        }
+        val verified = applyFactoryResetPolicy(context, true)
+        android.util.Log.i("CredixcelFactoryReset", "ensure reason=$reason verified=$verified")
+        return verified
+    }"""
+if old_policy in device:
+    device = device.replace(old_policy, new_policy, 1)
+elif new_policy not in device:
+    raise SystemExit("No se encontró applyFactoryResetPolicy original; no se aplicó un cambio ambiguo.")
+if "fun ensureFactoryResetBlocked(context: Context, reason: String): Boolean" not in device:
+    raise SystemExit("No quedó instalada la función de reaplicación/verificación.")
+if "manager.getUserRestrictions(component)" not in device or "hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)" not in device:
+    raise SystemExit("Falta la verificación de política por administrador y efectiva.")
+
+old_unlock = """        val uninstall = applyUninstallPolicy(context, false)
         // DISALLOW_FACTORY_RESET remains active even while the device is ACTIVE/unlocked.
         // Only a separately authenticated administrator reset-authorization flow may lift it.
-        val reset = applyFactoryResetPolicy(context, true)
-        val safeBoot = applySafeBootPolicy(context, false)
-        return uninstall && reset && safeBoot
-    }"""
+        val reset = applyFactoryResetPolicy(context, true)"""
+if old_unlock not in device:
+    raise SystemExit("La protección de desbloqueo r10 no coincide; no se modifica releaseFinancingProtection.")
+device = device.replace(old_unlock, """        val uninstall = applyUninstallPolicy(context, false)
+        // Ordinary unlock never clears the customer's factory-reset restriction.
+        val reset = ensureFactoryResetBlocked(context, "AUTHENTICATED_UNLOCK")""", 1)
 
-if old in source:
-    source = source.replace(old, new, 1)
-elif new not in source:
-    raise SystemExit("No se encontró exactamente releaseFinancingProtection; no se aplicó un cambio ambiguo.")
-
-start = source.find("fun releaseFinancingProtection(context: Context): Boolean")
-if start < 0:
-    raise SystemExit("No se encontró releaseFinancingProtection para validar.")
-end = source.find("\n    }", start)
-body = source[start:end]
-checks = {
-    "factory reset remains blocked on authenticated unlock": "applyFactoryResetPolicy(context, true)" in body,
-    "unlock does not clear factory reset restriction": "applyFactoryResetPolicy(context, false)" not in body,
-    "normal unlock still releases uninstall policy": "applyUninstallPolicy(context, false)" in body,
-    "normal unlock still releases safe boot policy": "applySafeBootPolicy(context, false)" in body,
-    "factory reset policy uses Android Device Owner restriction": "UserManager.DISALLOW_FACTORY_RESET" in source and "manager.addUserRestriction(admin(context), UserManager.DISALLOW_FACTORY_RESET)" in source,
-}
-failed = [name for name, ok in checks.items() if not ok]
-if failed:
-    raise SystemExit("Falló la validación: " + ", ".join(failed))
-
-main_file = root / "android/app/src/main/java/com/credixcel/control/MainActivity.kt"
-if not main_file.is_file():
-    raise SystemExit("No se encontró MainActivity.kt")
 main = main_file.read_text(encoding="utf-8")
-old_result = "UNLOCK_SUCCESS_LOCK_TASK_EXITED_AND_POLICIES_CLEARED"
-new_result = "UNLOCK_SUCCESS_LOCK_TASK_EXITED_FACTORY_RESET_STILL_BLOCKED"
-if old_result in main:
-    main = main.replace(old_result, new_result, 1)
-elif new_result not in main:
-    raise SystemExit("No se encontró el resultado de UNLOCK para actualizar su descripción.")
-main_file.write_text(main, encoding="utf-8")
+marker = """        if (!::prefs.isInitialized) return
+        // Restore the last locally authorized restriction immediately."""
+replacement = """        if (!::prefs.isInitialized) return
+        // Factory reset protection is independent of lock/unlock and server connectivity.
+        // Reassert it whenever the enrolled Device Owner app returns to the foreground.
+        if (DeviceActions.isDeviceOwner(this)) {
+            val resetBlocked = DeviceActions.ensureFactoryResetBlocked(this, "MAIN_ON_RESUME")
+            if (!resetBlocked) Log.e("CredixcelFactoryReset", "MAIN_ON_RESUME: Android did not confirm DISALLOW_FACTORY_RESET")
+        }
+        // Restore the last locally authorized restriction immediately."""
+if marker in main:
+    main = main.replace(marker, replacement, 1)
+elif "DeviceActions.ensureFactoryResetBlocked(this, \"MAIN_ON_RESUME\")" not in main:
+    raise SystemExit("No se encontró el punto seguro de inserción en MainActivity.onResume.")
 
-device_file.write_text(source, encoding="utf-8")
-print("PASS: Android DISALLOW_FACTORY_RESET stays active after normal unlock.")
-print("PASS: unlock result explicitly reports that factory reset remains blocked.")
-print("PASS: Android Settings factory reset remains blocked for the enrolled customer.")
-print("PASS: uninstall and safe-boot policies keep their existing authenticated-unlock behavior.")
+boot = boot_file.read_text(encoding="utf-8")
+marker = """        val action = intent.action ?: return
+
+        if (action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {"""
+replacement = """        val action = intent.action ?: return
+
+        // Device Owner policy is reasserted during every boot phase; this is local and needs no network.
+        if (com.credixcel.control.device.DeviceActions.isDeviceOwner(context)) {
+            com.credixcel.control.device.DeviceActions.ensureFactoryResetBlocked(context, "BOOT:$action")
+        }
+
+        if (action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {"""
+if marker in boot:
+    boot = boot.replace(marker, replacement, 1)
+elif 'ensureFactoryResetBlocked(context, "BOOT:$action")' not in boot:
+    raise SystemExit("No se encontró el punto seguro de inserción en CredixcelBootReceiver.")
+
+device_file.write_text(device, encoding="utf-8")
+main_file.write_text(main, encoding="utf-8")
+boot_file.write_text(boot, encoding="utf-8")
+
+# Static guards: require reapplication and readback at all three lifecycle points.
+assert 'ensureFactoryResetBlocked(this, "MAIN_ON_RESUME")' in main
+assert 'ensureFactoryResetBlocked(context, "BOOT:$action")' in boot
+assert 'ensureFactoryResetBlocked(context, "AUTHENTICATED_UNLOCK")' in device
+assert 'applyFactoryResetPolicy(context, false)' not in device[device.index("fun releaseFinancingProtection"):device.index("\n    }", device.index("fun releaseFinancingProtection"))]
+print("PASS: factory-reset restriction is written and read back from DPM + UserManager.")
+print("PASS: restriction is reasserted on MainActivity resume, every boot broadcast, and normal unlock.")
+print("PASS: ordinary unlock does not clear DISALLOW_FACTORY_RESET.")
