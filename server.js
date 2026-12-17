@@ -1805,3 +1805,5 @@ initDb()
 
 
 // r10 recovery: pending UNLOCK does not invalidate an issued authorization for the last confirmed LOCK.
+
+// r10 workflow check correction.
