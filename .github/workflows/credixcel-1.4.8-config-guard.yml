@@ -675,6 +675,11 @@ jobs:
           grep -q 'applyFactoryResetPolicy(context, true)' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
           grep -q 'versionCode = 78' "$PROJECT_DIR/android/app/build.gradle.kts"
           grep -q '1.4.12-temporary-factory-reset-r1' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q "AUTHORIZE_FACTORY_RESET" server.js
+          grep -q "issueFactoryResetAuthorization" server.js
+          grep -q "FACTORY_RESET_AUTHORIZATION_EXECUTED" server.js
+          grep -q "authorize-factory-reset" public/index.html
+          grep -q "Autorizar restablecimiento (30 minutos)" public/index.html
 
       - name: Export generated Android source for lock-task review
         if: success()
