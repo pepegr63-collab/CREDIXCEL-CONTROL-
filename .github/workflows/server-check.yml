@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/confirmed-lock-contract-unlock
+      - hotfix/factory-reset-key-match-check
     paths:
       - 'server.js'
       - 'public/index.html'
@@ -11,6 +12,7 @@ on:
   pull_request:
     branches:
       - feature/imei-panel-postgres
+      - feature/offline-unlock-six-digit-r8
     paths:
       - 'server.js'
       - 'public/index.html'
