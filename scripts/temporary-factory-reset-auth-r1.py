@@ -158,7 +158,7 @@ object FactoryResetAuthorization {
 
             // Persist the active flag in device-protected storage too. The boot receiver
             // will fail closed and restore the restriction after any reboot.
-            val prefs = context.getSharedPreferences("credixcel_prefs", Context.MODE_PRIVATE)
+            val prefs = context.getSharedPreferences("credixcel", Context.MODE_PRIVATE)
             prefs.edit().putBoolean("factory_reset_authorization_active", true).commit()
             context.createDeviceProtectedStorageContext()
                 .getSharedPreferences("credixcel_boot_state", Context.MODE_PRIVATE)
@@ -178,8 +178,12 @@ object FactoryResetAuthorization {
             true
         }.getOrElse {
             Log.e(TAG, "Factory-reset authorization rejected; restriction remains or is restored", it)
-            runCatching { DeviceActions.applyFactoryResetPolicy(context, true) }
-            clearState(context, deviceId)
+            val restored = runCatching { DeviceActions.applyFactoryResetPolicy(context, true) }.getOrDefault(false)
+            val restrictionConfirmed = runCatching {
+                context.getSystemService(UserManager::class.java)
+                    .hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)
+            }.getOrDefault(false)
+            if (restored && restrictionConfirmed) clearState(context, deviceId)
             false
         }
     }
