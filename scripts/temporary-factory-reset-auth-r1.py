@@ -52,7 +52,7 @@ replace_once(
 )
 replace_once(
     device,
-    '        val reset = applyFactoryResetPolicy(context, true)\n        val safeBoot = applySafeBootPolicy(context, false)',
+    '        val reset = applyFactoryResetPolicy(context, false)\n        val safeBoot = applySafeBootPolicy(context, false)',
     '        val reset = maintainFactoryResetPolicy(context)\n        val safeBoot = applySafeBootPolicy(context, false)',
     "financial release preserves active reset authorization"
 )
