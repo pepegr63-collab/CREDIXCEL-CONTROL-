@@ -150,20 +150,9 @@ object FactoryResetAuthorization {
             require(issuedAt > 0L && issuedAt <= now + 120_000L)
             require(expiresAt > now && expiresAt > issuedAt && expiresAt - issuedAt <= MAX_WINDOW_MS)
 
-            require(DeviceActions.applyFactoryResetPolicy(context, false))
-            val userManager = context.getSystemService(UserManager::class.java)
-            require(!userManager.hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)) {
-                "Android no confirmó la retirada temporal de la restricción"
-            }
-
-            // Persist the active flag in device-protected storage too. The boot receiver
-            // will fail closed and restore the restriction after any reboot.
-            val prefs = context.getSharedPreferences("credixcel", Context.MODE_PRIVATE)
-            prefs.edit().putBoolean("factory_reset_authorization_active", true).commit()
-            context.createDeviceProtectedStorageContext()
-                .getSharedPreferences("credixcel_boot_state", Context.MODE_PRIVATE)
-                .edit().putBoolean("factory_reset_authorization_active", true).commit()
-
+            // Schedule expiry and persist the boot fail-safe BEFORE removing the policy.
+            // A process crash at any point therefore cannot leave the reset restriction open
+            // without a durable expiry worker or a boot-time restoration marker.
             val request = OneTimeWorkRequestBuilder<FactoryResetExpiryWorker>()
                 .setInitialDelay(expiresAt - now, TimeUnit.MILLISECONDS)
                 .setInputData(Data.Builder().putString("deviceId", deviceId).build())
@@ -172,7 +161,19 @@ object FactoryResetAuthorization {
                 "credixcel-factory-reset-expiry-$deviceId",
                 ExistingWorkPolicy.REPLACE,
                 request
-            )
+            ).result.get()
+
+            val prefs = context.getSharedPreferences("credixcel", Context.MODE_PRIVATE)
+            require(prefs.edit().putBoolean("factory_reset_authorization_active", true).commit())
+            require(context.createDeviceProtectedStorageContext()
+                .getSharedPreferences("credixcel_boot_state", Context.MODE_PRIVATE)
+                .edit().putBoolean("factory_reset_authorization_active", true).commit())
+
+            require(DeviceActions.applyFactoryResetPolicy(context, false))
+            val userManager = context.getSystemService(UserManager::class.java)
+            require(!userManager.hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)) {
+                "Android no confirmó la retirada temporal de la restricción"
+            }
             BootTrace.record(context, "FACTORY_RESET_AUTH_ACTIVE expiresAt=$expiresAt commandId=$commandId")
             Log.i(TAG, "Temporary factory-reset authorization activated for device=$deviceId")
             true
