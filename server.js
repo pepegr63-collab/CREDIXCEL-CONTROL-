@@ -97,7 +97,8 @@ function issueOfflineUnlockToken(deviceId, lockCommandId, androidId) {
 }
 
 function issueFactoryResetAuthorization(deviceId, commandId, androidId) {
-  const privatePem = process.env.OFFLINE_UNLOCK_PRIVATE_KEY_PEM;
+  // Factory-reset authorization has its own key pair, separate from financial offline unlock.
+  const privatePem = process.env.FACTORY_RESET_AUTH_PRIVATE_KEY_PEM;
   const boundAndroidId = String(androidId || '').trim();
   if (!privatePem || !boundAndroidId) return null;
   const issuedAt = Date.now();
@@ -1317,7 +1318,8 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
       ...device,
       offline_unlock_pin: device.status === 'LOCKED' && !device.pending_command_id && device.offline_unlock_token_id
         ? deriveOfflineUnlockPin(device.id, device.offline_unlock_token_id) : null,
-      config_password_configured: Boolean(config_password_hash && config_password_salt)
+      config_password_configured: Boolean(config_password_hash && config_password_salt),
+      factory_reset_auth_configured: Boolean(process.env.FACTORY_RESET_AUTH_PRIVATE_KEY_PEM)
     })));
   } catch (e) { next(e); }
 });
@@ -1394,8 +1396,8 @@ app.post('/api/admin/devices/:id/authorize-factory-reset', admin, async (req, re
     if (!device.fcm_token) return res.status(409).json({ error: 'El equipo no tiene token FCM registrado.' });
     if (!device.android_id) return res.status(409).json({ error: 'Falta Android ID; no se puede vincular la autorización al equipo.' });
     if (!firebaseMessaging) return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado.' });
-    if (!process.env.OFFLINE_UNLOCK_PRIVATE_KEY_PEM) {
-      return res.status(503).json({ error: 'No está configurada la clave privada RSA del servidor.' });
+    if (!process.env.FACTORY_RESET_AUTH_PRIVATE_KEY_PEM) {
+      return res.status(503).json({ error: 'No está configurada la clave RSA exclusiva para autorización de restablecimiento.' });
     }
     const pending = await pool.query(
       "SELECT id FROM device_commands WHERE device_id=$1 AND status IN ('SENT','PROCESSING') LIMIT 1",
