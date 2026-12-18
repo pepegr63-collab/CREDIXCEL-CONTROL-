@@ -748,6 +748,14 @@ jobs:
             if grep -aFq "$PROD_PUB" "$DEX"; then KEY_FOUND=true; break; fi
           done < "$DEX_DIR/list.txt"
           test "$KEY_FOUND" = true
+          # Independently verify the dedicated Factory Reset public key embedded in the APK.
+          FACTORY_RESET_PUB='MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqnhb+UPJnKUk41fwAo9X0u0gf9Pw4yXvd9gT8UZyuwPXvR4T8v6kFA64QqIi6DBxiAZ0yTr8lN/03C/KvZx5rUL7h7bUDZrOqo9wEp6hPk967bXpbb+/Lbs7wWuI/Na8/wHkUCwgZ+eoXX3z5FiKZ4UPIIZWtfi0lDgfawflqXTpxMv6qAKpw5XI2Kk4BK0KWZMyeK6/Voj3SuoVXn0NR3pEhjvCsolkrB3TpP7eCMV9nR9TR1/+cajaunB+OlUsJg3aQ8glQkQ27TeKTcUfSWP04tsm/bTsUQTa+dRcMQkHUaTr4UDGQUxSCM5PNmyFTM0jMCheZDU/80moXlJrcwIDAQAB'
+          RESET_KEY_FOUND=false
+          while IFS= read -r ENTRY; do
+            DEX="$DEX_DIR/$(basename "$ENTRY")"
+            if grep -aFq "$FACTORY_RESET_PUB" "$DEX"; then RESET_KEY_FOUND=true; break; fi
+          done < "$DEX_DIR/list.txt"
+          test "$RESET_KEY_FOUND" = true
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
