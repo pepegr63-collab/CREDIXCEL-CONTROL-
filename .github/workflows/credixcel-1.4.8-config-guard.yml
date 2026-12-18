@@ -665,7 +665,7 @@ jobs:
           SERVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt"
           python3 scripts/validate-fcm-command-ack-r9.py "$PROJECT_DIR"
 
-      - name: Integrate signed temporary factory-reset authorization (1.4.12-r1)
+      - name: Integrate signed temporary factory-reset authorization with dedicated RSA key (1.4.12-r2)
         shell: bash
         run: |
           set -euo pipefail
@@ -675,8 +675,8 @@ jobs:
           grep -q 'FACTORY_RESET_AUTH_ACTIVE' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
           grep -q 'maintainFactoryResetPolicy' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
           grep -q 'factory_reset_authorization_expires_at' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
-          grep -q 'versionCode = 78' "$PROJECT_DIR/android/app/build.gradle.kts"
-          grep -q '1.4.12-temporary-factory-reset-r1' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q 'versionCode = 79' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.12-temporary-factory-reset-r2' "$PROJECT_DIR/android/app/build.gradle.kts"
           grep -q "AUTHORIZE_FACTORY_RESET" server.js
           grep -q "issueFactoryResetAuthorization" server.js
           grep -q "FACTORY_RESET_AUTHORIZATION_EXECUTED" server.js
