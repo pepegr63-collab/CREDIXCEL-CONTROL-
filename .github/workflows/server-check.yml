@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/confirmed-lock-contract-unlock
+      - hotfix/factory-reset-key-match-check
     paths:
       - 'server.js'
       - 'public/index.html'
