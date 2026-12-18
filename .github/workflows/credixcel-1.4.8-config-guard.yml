@@ -42,6 +42,8 @@ on:
       - feature/offline-unlock-hardening-r1
       - feature/offline-unlock-production-key-r5
       - feature/offline-unlock-six-digit-r8
+      - fix/fcm-command-ack-r9
+      - feature/temporary-factory-reset-auth-r11
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -88,6 +90,9 @@ on:
       - 'scripts/offline-unlock-production-key.py'
       - 'scripts/offline-unlock-sync-atomic-r7.py'
       - 'scripts/offline-unlock-six-digit-android.py'
+      - 'scripts/fcm-command-ack-r9.py'
+      - 'scripts/validate-fcm-command-ack-r9.py'
+      - 'scripts/temporary-factory-reset-auth-r1.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
@@ -651,6 +656,32 @@ jobs:
           grep -q 'versionCode = 75' "$PROJECT_DIR/android/app/build.gradle.kts"
           grep -q '1.4.11-offline-unlock-r8-six-digit' "$PROJECT_DIR/android/app/build.gradle.kts"
 
+      - name: Harden FCM command execution and ACK reporting (1.4.11-r9)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fcm-command-ack-r9.py "$PROJECT_DIR"
+          SERVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt"
+          python3 scripts/validate-fcm-command-ack-r9.py "$PROJECT_DIR"
+
+      - name: Integrate signed temporary factory-reset authorization (1.4.12-r1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/temporary-factory-reset-auth-r1.py "$PROJECT_DIR"
+          grep -q 'AUTHORIZE_FACTORY_RESET' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt"
+          grep -q 'FACTORY_RESET_AUTHORIZATION' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
+          grep -q 'FACTORY_RESET_AUTH_ACTIVE' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
+          grep -q 'maintainFactoryResetPolicy' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
+          grep -q 'factory_reset_authorization_expires_at' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
+          grep -q 'versionCode = 78' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.12-temporary-factory-reset-r1' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q "AUTHORIZE_FACTORY_RESET" server.js
+          grep -q "issueFactoryResetAuthorization" server.js
+          grep -q "FACTORY_RESET_AUTHORIZATION_EXECUTED" server.js
+          grep -q "authorize-factory-reset" public/index.html
+          grep -q "Autorizar restablecimiento (30 minutos)" public/index.html
+
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -667,7 +698,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-locktask-source-review-r8-six-digit
+          name: CREDIXCEL-locktask-source-review-r9-fcm-ack
           path: ${{ runner.temp }}/credixcel-locktask-source.tar.gz
           if-no-files-found: warn
 
@@ -702,7 +733,7 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='75' versionName='1\\.4\\.11-offline-unlock-r8-six-digit'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='78' versionName='1\\.4\\.12-temporary-factory-reset-r1'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           PROD_PUB='MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqI1GhvHW7gabxG0HskRuWJJjc9UhNtBy+6YqQRutix0H8yecN3UEBJOFapvdf+I6skBAdHdEG65j1iSxbKaTnuGnqmplkxN1Maty4B4USUTPOHfhFDO0eapHEZIACHy1108PLPdCBoxLdbqhCC70iMaBTc2mVyKqu0rpj+9GxPkIAvmi8cIV7fiSP/gSZKOUHzlhxTO4Cd4t8sxMjdoBS7RqT4C75mvU0IFHsdQta1cOQQrJi7V5sxq9KpEeumYqDsQ/b7r60OUdkSE7Rficd0iAQ8A3LNNl+xll/XjE6P6ccRP2k3xcvrAEIWZ+oLr7s37SWAv2+fDECp06qOWRLQIDAQAB'
           DEX_DIR="$RUNNER_TEMP/credixcel-dex"
@@ -720,6 +751,6 @@ jobs:
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.11-offline-unlock-r8-six-digit
+          name: CREDIXCEL-Control-1.4.12-temporary-factory-reset-r1
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
