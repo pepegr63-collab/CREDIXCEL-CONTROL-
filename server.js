@@ -868,6 +868,12 @@ app.post('/api/device/commands/ack', async (req, res, next) => {
         'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
         [id(), 'DEVICE_PING_ACKNOWLEDGED', 'device', deviceId, commandId, now()]
       );
+    } else if (ok && action === 'AUTHORIZE_FACTORY_RESET') {
+      await client.query(
+        'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+        [id(), 'FACTORY_RESET_AUTHORIZATION_EXECUTED', 'device', deviceId,
+          'commandId=' + commandId + '; result=' + safeResult, now()]
+      );
     } else if (!ok) {
       await client.query(
         'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
