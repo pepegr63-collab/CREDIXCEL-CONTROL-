@@ -96,6 +96,22 @@ function issueOfflineUnlockToken(deviceId, lockCommandId, androidId) {
   return { payload, token: encoded + '.' + signature };
 }
 
+function issueFactoryResetAuthorization(deviceId, commandId, androidId) {
+  const privatePem = process.env.OFFLINE_UNLOCK_PRIVATE_KEY_PEM;
+  const boundAndroidId = String(androidId || '').trim();
+  if (!privatePem || !boundAndroidId) return null;
+  const issuedAt = Date.now();
+  const expiresAt = issuedAt + 30 * 60 * 1000;
+  const payload = {
+    v: 1, iss: 'CREDIXCEL-Control', aud: 'CREDIXCEL-Android',
+    purpose: 'FACTORY_RESET_AUTHORIZATION', jti: id(), deviceId, commandId,
+    androidId: boundAndroidId, issuedAt, expiresAt
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto.sign('RSA-SHA256', Buffer.from(encoded), privatePem).toString('base64url');
+  return { payload, authorization: encoded + '.' + signature };
+}
+
 const DEFAULT_LOCK_MESSAGE = Object.freeze({
   screenTitle: 'CREDIXCEL CONTROL',
   title: 'CREDIXCEL CONTROL DISPOSITIVO ADMINISTRADO',
@@ -202,8 +218,10 @@ async function initDb() {
       created_at TEXT NOT NULL,
       sent_at TEXT,
       completed_at TEXT,
-      result TEXT
+      result TEXT,
+      payload JSONB
     );
+    ALTER TABLE device_commands ADD COLUMN IF NOT EXISTS payload JSONB;
     CREATE INDEX IF NOT EXISTS device_commands_device_status_idx
       ON device_commands(device_id, status, created_at);
 
@@ -269,7 +287,7 @@ const audit = (action, entity, entityId, details = '') =>
 function admin(req, res, next) {
   const h = req.headers.authorization || '';
   try {
-    jwt.verify(h.replace('Bearer ', ''), process.env.ADMIN_SECRET);
+    req.adminClaims = jwt.verify(h.replace('Bearer ', ''), process.env.ADMIN_SECRET);
     next();
   } catch {
     res.status(401).json({ error: 'Unauthorized' });
@@ -665,11 +683,15 @@ app.post('/api/device/commands/claim', async (req, res, next) => {
     const result = await pool.query(
       `UPDATE device_commands SET status='PROCESSING'
        WHERE id=$1 AND device_id=$2 AND status='SENT'
-       RETURNING id, action`,
+       RETURNING id, action, payload`,
       [commandId, deviceId]
     );
     if (!result.rowCount) return res.status(404).json({ error: 'Orden no disponible.' });
-    res.json({ commandId: result.rows[0].id, action: result.rows[0].action });
+    res.json({
+      commandId: result.rows[0].id,
+      action: result.rows[0].action,
+      authorization: result.rows[0].payload?.authorization || null
+    });
   } catch (e) { next(e); }
 });
 
@@ -1245,7 +1267,9 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
       pending.action AS pending_command_action,
       pending.status AS pending_command_status,
       offline.token_id AS offline_unlock_token_id,
-      offline.created_at AS offline_unlock_created_at
+      offline.created_at AS offline_unlock_created_at,
+      reset_auth.status AS factory_reset_auth_status,
+      reset_auth.payload->>'expiresAt' AS factory_reset_authorization_expires_at
       FROM devices d
       LEFT JOIN LATERAL (
         SELECT id, action, status
@@ -1274,6 +1298,12 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
         WHERE device_id=d.id AND status='ISSUED'
         ORDER BY created_at DESC, id DESC LIMIT 1
       ) offline ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT status, payload
+        FROM device_commands
+        WHERE device_id=d.id AND action='AUTHORIZE_FACTORY_RESET'
+        ORDER BY created_at DESC, id DESC LIMIT 1
+      ) reset_auth ON TRUE
       LEFT JOIN clients c ON c.id=ct.client_id
       ORDER BY enrollment.enrolled_at DESC NULLS LAST, d.updated_at DESC
     `);
@@ -1342,6 +1372,62 @@ app.put('/api/admin/devices/:id/imei', admin, async (req, res, next) => {
     }
     next(e);
   }
+});
+
+app.post('/api/admin/devices/:id/authorize-factory-reset', admin, async (req, res, next) => {
+  try {
+    const found = await pool.query(
+      'SELECT id, android_id, fcm_token, enrollment_complete, device_owner_confirmed FROM devices WHERE id=$1',
+      [req.params.id]
+    );
+    const device = found.rows[0];
+    if (!device) return res.status(404).json({ error: 'Equipo no encontrado.' });
+    if (!device.enrollment_complete || !device.device_owner_confirmed) {
+      return res.status(409).json({ error: 'Se requiere enrolamiento completo y Device Owner confirmado.' });
+    }
+    if (!device.fcm_token) return res.status(409).json({ error: 'El equipo no tiene token FCM registrado.' });
+    if (!device.android_id) return res.status(409).json({ error: 'Falta Android ID; no se puede vincular la autorización al equipo.' });
+    if (!firebaseMessaging) return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado.' });
+    if (!process.env.OFFLINE_UNLOCK_PRIVATE_KEY_PEM) {
+      return res.status(503).json({ error: 'No está configurada la clave privada RSA del servidor.' });
+    }
+    const pending = await pool.query(
+      "SELECT id FROM device_commands WHERE device_id=$1 AND status IN ('SENT','PROCESSING') LIMIT 1",
+      [device.id]
+    );
+    if (pending.rowCount) {
+      return res.status(409).json({ error: 'Hay otra orden pendiente. Espera su confirmación antes de autorizar el restablecimiento.' });
+    }
+    const commandId = id();
+    const signed = issueFactoryResetAuthorization(device.id, commandId, device.android_id);
+    if (!signed) return res.status(503).json({ error: 'No se pudo emitir la autorización firmada.' });
+    const payload = { authorization: signed.authorization, expiresAt: signed.payload.expiresAt };
+    await pool.query(
+      "INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at,payload) VALUES($1,$2,'AUTHORIZE_FACTORY_RESET','SENT',$3,$3,$4::jsonb)",
+      [commandId, device.id, now(), JSON.stringify(payload)]
+    );
+    try {
+      await firebaseMessaging.send({
+        token: device.fcm_token,
+        data: { commandId, deviceId: device.id, action: 'AUTHORIZE_FACTORY_RESET' },
+        android: { priority: 'high' }
+      });
+      const actor = req.adminClaims?.sub || req.adminClaims?.role || 'admin';
+      await audit('FACTORY_RESET_AUTHORIZATION_SENT', 'device', device.id,
+        'admin=' + actor + '; commandId=' + commandId + '; expiresAt=' + new Date(signed.payload.expiresAt).toISOString());
+      res.json({
+        queued: true, commandId, expiresAt: new Date(signed.payload.expiresAt).toISOString(),
+        message: 'Autorización firmada enviada. Android permitirá el restablecimiento durante un máximo de 30 minutos; no ejecuta el restablecimiento.'
+      });
+    } catch (sendError) {
+      await pool.query(
+        "UPDATE device_commands SET status='FAILED', completed_at=$1, result=$2 WHERE id=$3",
+        [now(), String(sendError.message).slice(0, 500), commandId]
+      );
+      await audit('FACTORY_RESET_AUTHORIZATION_SEND_FAILED', 'device', device.id, String(sendError.message).slice(0, 300));
+      res.status(502).json({ error: 'No se pudo enviar la autorización al dispositivo.' });
+    }
+  } catch (e) { next(e); }
 });
 
 app.post('/api/admin/devices/:id/lock', admin, async (req, res, next) => {
