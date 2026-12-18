@@ -204,7 +204,7 @@ object FactoryResetAuthorization {
     }
 
     internal fun clearState(context: Context, deviceId: String) {
-        context.getSharedPreferences("credixcel_prefs", Context.MODE_PRIVATE)
+        context.getSharedPreferences("credixcel", Context.MODE_PRIVATE)
             .edit().putBoolean("factory_reset_authorization_active", false).commit()
         context.createDeviceProtectedStorageContext()
             .getSharedPreferences("credixcel_boot_state", Context.MODE_PRIVATE)
@@ -245,8 +245,8 @@ class FactoryResetExpiryWorker(
 boot = base / "boot/CredixcelBootReceiver.kt"
 replace_once(
     boot,
-    '        val action = intent.action ?: return\n',
-    '''        val action = intent.action ?: return
+    '        if (action != Intent.ACTION_USER_PRESENT && action != Intent.ACTION_BOOT_COMPLETED) return\n',
+    '''        if (action != Intent.ACTION_USER_PRESENT && action != Intent.ACTION_BOOT_COMPLETED) return
         com.credixcel.control.device.FactoryResetAuthorization.enforceAtBoot(context)
 ''',
     "boot-time factory reset fail-closed enforcement"
