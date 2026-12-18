@@ -204,8 +204,10 @@ object FactoryResetAuthorization {
     }
 
     internal fun clearState(context: Context, deviceId: String) {
-        context.getSharedPreferences("credixcel", Context.MODE_PRIVATE)
-            .edit().putBoolean("factory_reset_authorization_active", false).commit()
+        runCatching {
+            context.getSharedPreferences("credixcel", Context.MODE_PRIVATE)
+                .edit().putBoolean("factory_reset_authorization_active", false).commit()
+        }
         context.createDeviceProtectedStorageContext()
             .getSharedPreferences("credixcel_boot_state", Context.MODE_PRIVATE)
             .edit().putBoolean("factory_reset_authorization_active", false).commit()
@@ -230,7 +232,7 @@ class FactoryResetExpiryWorker(
                 .hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)
         }.getOrDefault(false)
         return if (restored && confirmed) {
-            FactoryResetAuthorization.clearState(applicationContext, deviceId)
+            FactoryResetAuthorization.clearState(applicationContext, "")
             BootTrace.record(applicationContext, "FACTORY_RESET_AUTH_EXPIRED_AND_RESTRICTED")
             Result.success()
         } else {
