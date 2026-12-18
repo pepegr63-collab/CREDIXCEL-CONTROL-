@@ -44,6 +44,7 @@ on:
       - feature/offline-unlock-six-digit-r8
       - fix/fcm-command-ack-r9
       - feature/temporary-factory-reset-auth-r11
+      - feature/factory-reset-public-key-r2
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
