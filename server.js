@@ -96,6 +96,20 @@ function issueOfflineUnlockToken(deviceId, lockCommandId, androidId) {
   return { payload, token: encoded + '.' + signature };
 }
 
+const FACTORY_RESET_AUTH_PUBLIC_KEY_DER_BASE64 = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqnhb+UPJnKUk41fwAo9X0u0gf9Pw4yXvd9gT8UZyuwPXvR4T8v6kFA64QqIi6DBxiAZ0yTr8lN/03C/KvZx5rUL7h7bUDZrOqo9wEp6hPk967bXpbb+/Lbs7wWuI/Na8/wHkUCwgZ+eoXX3z5FiKZ4UPIIZWtfi0lDgfawflqXTpxMv6qAKpw5XI2Kk4BK0KWZMyeK6/Voj3SuoVXn0NR3pEhjvCsolkrB3TpP7eCMV9nR9TR1/+cajaunB+OlUsJg3aQ8glQkQ27TeKTcUfSWP04tsm/bTsUQTa+dRcMQkHUaTr4UDGQUxSCM5PNmyFTM0jMCheZDU/80moXlJrcwIDAQAB';
+
+function factoryResetAuthKeyMatchesPublicKey() {
+  const privatePem = process.env.FACTORY_RESET_AUTH_PRIVATE_KEY_PEM;
+  if (!privatePem) return false;
+  try {
+    const actual = crypto.createPublicKey(privatePem).export({ type: 'spki', format: 'der' });
+    const expected = Buffer.from(FACTORY_RESET_AUTH_PUBLIC_KEY_DER_BASE64, 'base64');
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
+}
+
 function issueFactoryResetAuthorization(deviceId, commandId, androidId) {
   // Factory-reset authorization has its own key pair, separate from financial offline unlock.
   const privatePem = process.env.FACTORY_RESET_AUTH_PRIVATE_KEY_PEM;
@@ -1319,7 +1333,8 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
       offline_unlock_pin: device.status === 'LOCKED' && !device.pending_command_id && device.offline_unlock_token_id
         ? deriveOfflineUnlockPin(device.id, device.offline_unlock_token_id) : null,
       config_password_configured: Boolean(config_password_hash && config_password_salt),
-      factory_reset_auth_configured: Boolean(process.env.FACTORY_RESET_AUTH_PRIVATE_KEY_PEM)
+      factory_reset_auth_configured: Boolean(process.env.FACTORY_RESET_AUTH_PRIVATE_KEY_PEM),
+      factory_reset_auth_key_matches: factoryResetAuthKeyMatchesPublicKey()
     })));
   } catch (e) { next(e); }
 });
@@ -1396,8 +1411,8 @@ app.post('/api/admin/devices/:id/authorize-factory-reset', admin, async (req, re
     if (!device.fcm_token) return res.status(409).json({ error: 'El equipo no tiene token FCM registrado.' });
     if (!device.android_id) return res.status(409).json({ error: 'Falta Android ID; no se puede vincular la autorización al equipo.' });
     if (!firebaseMessaging) return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado.' });
-    if (!process.env.FACTORY_RESET_AUTH_PRIVATE_KEY_PEM) {
-      return res.status(503).json({ error: 'No está configurada la clave RSA exclusiva para autorización de restablecimiento.' });
+    if (!factoryResetAuthKeyMatchesPublicKey()) {
+      return res.status(503).json({ error: 'La clave privada RSA de restablecimiento no coincide con la clave pública integrada en Android o no está configurada.' });
     }
     const pending = await pool.query(
       "SELECT id FROM device_commands WHERE device_id=$1 AND status IN ('SENT','PROCESSING') LIMIT 1",
