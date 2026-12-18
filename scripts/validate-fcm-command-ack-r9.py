@@ -22,14 +22,15 @@ version = gradle.read_text(encoding="utf-8")
 required = {
     "FCM claim failure diagnostic": "Command claim failed" in src,
     "FCM routes through persisted command processor":
-        'processServerCommand(prefs, pushedDeviceId, commandId, pushedAction)' in src,
+        "processServerCommand(prefs, pushedDeviceId, commandId, pushedAction)" in src,
     "activity receives command via notification path":
         "Command dispatched to MainActivity" in src,
     "terminal ACK waits for Android state verification":
         "terminal ACK is deferred until Android state verification" in src,
+    # fcm-command-ack-r9.py applies this guarded onNewIntent patch itself.
     "MainActivity resumes persisted commands":
         "pendingCommandId" in activity and "processPendingCommand()" in activity,
-    "versionCode 77": re.search(r"(?m)^\\s*versionCode\\s*=\\s*77\\s*$", version) is not None,
+    "versionCode 77": re.search(r"(?m)^\s*versionCode\s*=\s*77\s*$", version) is not None,
     "expected versionName":
         'versionName = "1.4.11-offline-unlock-r10-unlock-resume"' in version,
 }
@@ -37,12 +38,10 @@ failed = [name for name, ok in required.items() if not ok]
 if failed:
     raise SystemExit("FCM validation failed: " + "; ".join(failed))
 
-# Strip Kotlin line/block comments before checking executable calls. This avoids
-# rejecting explanatory comments while still forbidding direct lock execution
-# from FirebaseMessagingService; MainActivity must verify the Lock Task state.
-code = re.sub(r"/\\*.*?\\*/", "", src, flags=re.S)
+# Ignore comments, but reject executable direct lock calls in the FCM service.
+code = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
 code = re.sub(r"(?m)//.*$", "", code)
-if re.search(r"\\bDeviceActions\\s*\\.\\s*lock\\s*\\(", code):
+if re.search(r"\bDeviceActions\s*\.\s*lock\s*\(", code):
     raise SystemExit("FCM service directly invokes DeviceActions.lock(); use the verified Activity command path.")
 
 print("PASS: FCM claim/ACK diagnostics and Activity-based verified command routing.")
