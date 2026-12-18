@@ -91,6 +91,7 @@ on:
       - 'scripts/offline-unlock-sync-atomic-r7.py'
       - 'scripts/offline-unlock-six-digit-android.py'
       - 'scripts/fcm-command-ack-r9.py'
+      - 'scripts/validate-fcm-command-ack-r9.py'
       - 'scripts/fixed12-recovery-unlock.py'
 
 permissions:
