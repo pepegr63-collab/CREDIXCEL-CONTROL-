@@ -249,7 +249,9 @@ replace_once(
     boot,
     '        if (action != Intent.ACTION_USER_PRESENT && action != Intent.ACTION_BOOT_COMPLETED) return\n',
     '''        if (action != Intent.ACTION_USER_PRESENT && action != Intent.ACTION_BOOT_COMPLETED) return
-        com.credixcel.control.device.FactoryResetAuthorization.enforceAtBoot(context)
+        if (action == Intent.ACTION_BOOT_COMPLETED) {
+            com.credixcel.control.device.FactoryResetAuthorization.enforceAtBoot(context)
+        }
 ''',
     "boot-time factory reset fail-closed enforcement"
 )
