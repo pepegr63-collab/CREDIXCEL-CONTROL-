@@ -632,7 +632,9 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       factoryResetNote.setAttribute('aria-live', 'polite');
       factoryResetNote.textContent = !d.factory_reset_auth_configured
         ? 'Acción deshabilitada: falta configurar la clave RSA exclusiva de restablecimiento. La clave de liberación financiera no se reutiliza.'
-        : d.factory_reset_auth_status === 'SENT' || d.factory_reset_auth_status === 'PROCESSING'
+        : !d.factory_reset_auth_key_matches
+          ? 'Acción deshabilitada: la clave privada de Render no coincide con la clave pública Factory Reset integrada en Android.'
+          : d.factory_reset_auth_status === 'SENT' || d.factory_reset_auth_status === 'PROCESSING'
           ? 'Autorización enviada; esperando confirmación del equipo.'
           : d.factory_reset_auth_status === 'EXECUTED' && d.factory_reset_authorization_expires_at
             ? 'Última autorización confirmada. Vencimiento: ' + d.factory_reset_authorization_expires_at + '. Android volverá a bloquear el restablecimiento al vencer o reiniciar.'
@@ -640,7 +642,7 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
 
       const factoryResetButton = document.createElement('button');
       factoryResetButton.textContent = 'Autorizar restablecimiento (30 minutos)';
-      factoryResetButton.disabled = !d.factory_reset_auth_configured ||
+      factoryResetButton.disabled = !d.factory_reset_auth_configured || !d.factory_reset_auth_key_matches ||
         !d.enrollment_complete || !d.device_owner_confirmed ||
         !d.fcm_registered || ['SENT', 'PROCESSING'].includes(d.factory_reset_auth_status);
       factoryResetButton.onclick = async () => {
