@@ -19,13 +19,42 @@ def replace_once(path, old, new, label):
         raise SystemExit(f"{label}: marcador esperado una vez, encontrado {count}")
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
-# Keep factory reset blocked during a financial UNLOCK; only the separately signed
-# 30-minute authorization may clear DISALLOW_FACTORY_RESET.
+# Preserve the signed reset window across normal kiosk/financing policy refreshes.
 replace_once(
     device,
-    '        val reset = applyFactoryResetPolicy(context, false)\n        val safeBoot = applySafeBootPolicy(context, false)\n        return uninstall && reset && safeBoot',
-    '        val reset = applyFactoryResetPolicy(context, true)\n        val safeBoot = applySafeBootPolicy(context, false)\n        return uninstall && reset && safeBoot',
-    "financial release preserves factory-reset restriction"
+    '    /** Apply the non-FRP financing policies. FRP is deliberately not changed without verified Google account IDs. */\n    fun applyFinancingProtection(context: Context): Boolean {',
+    '''    /** Maintain the factory-reset restriction unless a valid temporary server authorization is active. */
+    private fun maintainFactoryResetPolicy(context: Context): Boolean {
+        if (!isDeviceOwner(context)) return false
+        val bootPrefs = context.createDeviceProtectedStorageContext()
+            .getSharedPreferences("credixcel_boot_state", Context.MODE_PRIVATE)
+        val active = bootPrefs.getBoolean("factory_reset_authorization_active", false)
+        val expiresAt = bootPrefs.getLong("factory_reset_authorization_expires_at", 0L)
+        val userManager = context.getSystemService(UserManager::class.java)
+        return if (active && expiresAt > System.currentTimeMillis()) {
+            applyFactoryResetPolicy(context, false) &&
+                !userManager.hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)
+        } else {
+            applyFactoryResetPolicy(context, true) &&
+                userManager.hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)
+        }
+    }
+
+    /** Apply the non-FRP financing policies. FRP is deliberately not changed without verified Google account IDs. */
+    fun applyFinancingProtection(context: Context): Boolean {''',
+    "insert reset authorization-aware policy helper"
+)
+replace_once(
+    device,
+    '        val reset = applyFactoryResetPolicy(context, true)\n        val safeBoot = applySafeBootPolicy(context, true)',
+    '        val reset = maintainFactoryResetPolicy(context)\n        val safeBoot = applySafeBootPolicy(context, true)',
+    "financing lock respects temporary reset authorization"
+)
+replace_once(
+    device,
+    '        val reset = applyFactoryResetPolicy(context, true)\n        val safeBoot = applySafeBootPolicy(context, false)',
+    '        val reset = maintainFactoryResetPolicy(context)\n        val safeBoot = applySafeBootPolicy(context, false)',
+    "financial release preserves active reset authorization"
 )
 
 # Claim response carries the server-signed, device-bound authorization token.
@@ -164,10 +193,16 @@ object FactoryResetAuthorization {
             ).result.get()
 
             val prefs = context.getSharedPreferences("credixcel", Context.MODE_PRIVATE)
-            require(prefs.edit().putBoolean("factory_reset_authorization_active", true).commit())
+            require(prefs.edit()
+                .putBoolean("factory_reset_authorization_active", true)
+                .putLong("factory_reset_authorization_expires_at", expiresAt)
+                .commit())
             require(context.createDeviceProtectedStorageContext()
                 .getSharedPreferences("credixcel_boot_state", Context.MODE_PRIVATE)
-                .edit().putBoolean("factory_reset_authorization_active", true).commit())
+                .edit()
+                .putBoolean("factory_reset_authorization_active", true)
+                .putLong("factory_reset_authorization_expires_at", expiresAt)
+                .commit())
 
             require(DeviceActions.applyFactoryResetPolicy(context, false))
             val userManager = context.getSystemService(UserManager::class.java)
@@ -207,11 +242,17 @@ object FactoryResetAuthorization {
     internal fun clearState(context: Context, deviceId: String) {
         runCatching {
             context.getSharedPreferences("credixcel", Context.MODE_PRIVATE)
-                .edit().putBoolean("factory_reset_authorization_active", false).commit()
+                .edit()
+                .putBoolean("factory_reset_authorization_active", false)
+                .remove("factory_reset_authorization_expires_at")
+                .commit()
         }
         context.createDeviceProtectedStorageContext()
             .getSharedPreferences("credixcel_boot_state", Context.MODE_PRIVATE)
-            .edit().putBoolean("factory_reset_authorization_active", false).commit()
+            .edit()
+            .putBoolean("factory_reset_authorization_active", false)
+            .remove("factory_reset_authorization_expires_at")
+            .commit()
         if (deviceId.isNotBlank()) {
             runCatching {
                 WorkManager.getInstance(context).cancelUniqueWork("credixcel-factory-reset-expiry-$deviceId")
