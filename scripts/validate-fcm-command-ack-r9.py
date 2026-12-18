@@ -28,7 +28,7 @@ required = {
     "terminal ACK waits for Android state verification":
         "terminal ACK is deferred until Android state verification" in src,
     "MainActivity resumes persisted commands":
-        "Processing persisted command from onNewIntent" in activity,
+        "pendingCommandId" in activity and "processPendingCommand()" in activity,
     "versionCode 77": re.search(r"(?m)^\\s*versionCode\\s*=\\s*77\\s*$", version) is not None,
     "expected versionName":
         'versionName = "1.4.11-offline-unlock-r10-unlock-resume"' in version,
