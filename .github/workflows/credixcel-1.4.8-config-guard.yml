@@ -43,6 +43,7 @@ on:
       - feature/offline-unlock-production-key-r5
       - feature/offline-unlock-six-digit-r8
       - fix/fcm-command-ack-r9
+      - feature/temporary-factory-reset-auth-r11
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -659,14 +660,7 @@ jobs:
           set -euo pipefail
           python3 scripts/fcm-command-ack-r9.py "$PROJECT_DIR"
           SERVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt"
-          grep -q 'Command claim failed' "$SERVICE"
-          grep -q 'processServerCommand(prefs, pushedDeviceId, commandId, pushedAction)' "$SERVICE"
-          grep -q 'Command dispatched to MainActivity' "$SERVICE"
-          grep -q 'terminal ACK is deferred until Android state verification' "$SERVICE"
-          grep -q 'Processing persisted command from onNewIntent' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
-          ! grep -q 'DeviceActions.lock(' "$SERVICE"
-          grep -q 'versionCode = 77' "$PROJECT_DIR/android/app/build.gradle.kts"
-          grep -q '1.4.11-offline-unlock-r10-unlock-resume' "$PROJECT_DIR/android/app/build.gradle.kts"
+          python3 scripts/validate-fcm-command-ack-r9.py "$PROJECT_DIR"
 
       - name: Export generated Android source for lock-task review
         if: success()
