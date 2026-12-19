@@ -677,6 +677,8 @@ jobs:
           grep -q 'factory_reset_authorization_boot_invalidated' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
           grep -q 'factory_reset_authorization_boot_invalidated' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
           grep -q 'credixcel-factory-reset-boot-restore' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
+          grep -q 'credixcel-factory-reset-failed-activation' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
+          grep -q 'Factory-reset restriction restoration failed' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
           grep -q 'factory_reset_authorization_expires_at' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
           grep -q 'versionCode = 79' "$PROJECT_DIR/android/app/build.gradle.kts"
           grep -q '1.4.12-temporary-factory-reset-r2' "$PROJECT_DIR/android/app/build.gradle.kts"
