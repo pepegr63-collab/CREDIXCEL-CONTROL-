@@ -47,6 +47,10 @@ jobs:
         run: |
           python3 scripts/prepare_android_fcm.py
 
+      - name: Integrar helper EFRP (sin activar política)
+        run: |
+          python3 scripts/prepare_efrp_android.py
+
       - name: Preparar firma
         shell: bash
         run: |
