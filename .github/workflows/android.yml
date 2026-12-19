@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/android.yml"
       - "scripts/prepare_android_fcm.py"
+      - "scripts/prepare_efrp_android.py"
       - "CREDIXCEL-Control-fixed7-sin-bloqueos.zip"
 
 jobs:
