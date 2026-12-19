@@ -1281,6 +1281,15 @@ app.get('/api/admin/dashboard', admin, async (req, res, next) => {
 
 app.get('/api/admin/devices', admin, async (req, res, next) => {
   try {
+    // Expired Factory Reset commands must not leave the device controls blocked forever.
+    await pool.query(
+      `UPDATE device_commands
+       SET status='FAILED', completed_at=$1, result='FACTORY_RESET_AUTHORIZATION_EXPIRED_BEFORE_CONFIRMATION'
+       WHERE action='AUTHORIZE_FACTORY_RESET'
+         AND status IN ('SENT','PROCESSING')
+         AND COALESCE((payload->>'expiresAt')::bigint, 0) <= $2`,
+      [now(), Date.now()]
+    );
     const r = await pool.query(`
       SELECT d.*, (d.fcm_token IS NOT NULL AND d.fcm_token <> '') AS fcm_registered,
       enrollment.enrolled_at,
