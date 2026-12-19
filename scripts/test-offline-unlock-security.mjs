@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
 const { Client } = pg;
+let testServerPath;
 const port = 3217;
 const baseUrl = `http://127.0.0.1:${port}`;
 const deviceId = crypto.randomUUID();
@@ -34,7 +35,6 @@ await fs.writeFile(testServerPath, testServerSource, 'utf8');
 
 const db = new Client({ connectionString: process.env.DATABASE_URL });
 let server;
-let testServerPath;
 let commandSequence = 0;
 const failTriggerName = `test_offline_unlock_fail_${deviceId.replace(/-/g, '')}`;
 const failFunctionName = `test_offline_unlock_fail_fn_${deviceId.replace(/-/g, '')}`;
