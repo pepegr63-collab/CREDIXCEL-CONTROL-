@@ -161,7 +161,7 @@ jobs:
           }
           const factoryHelper = server.slice(
             server.indexOf('const FACTORY_RESET_AUTH_PUBLIC_KEY_DER_BASE64'),
-            server.indexOf('function issueOfflineUnlockToken')
+            server.indexOf('const hashRecoveryCode')
           );
           if (factoryHelper.includes('OFFLINE_UNLOCK_PRIVATE_KEY_PEM')) {
             throw new Error('Factory Reset must use its own RSA key, not the financial offline-unlock key.');
