@@ -10,6 +10,7 @@ on:
     paths:
       - server.js
       - public/index.html
+      - scripts/test-offline-unlock-security.mjs
       - .github/workflows/offline-unlock-production-review.yml
 
 jobs:
