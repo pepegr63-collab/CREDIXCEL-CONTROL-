@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/confirmed-lock-contract-unlock
+      - integration/production-factory-reset-panel-v2
     paths:
       - 'server.js'
       - 'public/index.html'
