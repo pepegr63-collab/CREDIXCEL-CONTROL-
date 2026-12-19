@@ -13,6 +13,8 @@ La cuenta administrativa confirmada por el propietario del proyecto se mantiene 
 - Comprobar que el agente de políticas del dispositivo soporta EFRP antes de intentar aplicarla.
 - Requerir Device Owner y una política de aprovisionamiento compatible.
 - Construir FactoryResetProtectionPolicy con la lista explícita de IDs administrativos y enabled=true.
+- La función Android `DeviceActions.applyFrpPolicy(context, enabled, accountIds)` valida Device Owner, API 30+, IDs numéricos, lista no vacía y verifica la política mediante lectura posterior.
+- La función no se invoca automáticamente: aún falta conectar la respuesta autenticada del backend de pruebas al flujo de aprovisionamiento.
 - No confundir el ID de Google People API con correo electrónico ni con Android ID del dispositivo.
 - No habilitar una lista vacía, no sustituirla por cuentas del cliente y no degradar silenciosamente si el OEM no soporta la política.
 - Registrar resultado de soporte/aplicación sin exponer IDs ni correos.
@@ -26,6 +28,7 @@ La cuenta administrativa confirmada por el propietario del proyecto se mantiene 
 ## Límites y seguridad
 - EFRP no evita el borrado físico mediante botones o recovery; controla qué cuentas pueden completar la configuración posterior cuando el dispositivo y el fabricante implementan EFRP.
 - La compatibilidad real depende de Android, Device Owner, Google services y del OEM.
+- Importante: la documentación Android indica que en un dispositivo administrado como Device Owner, EFRP está destinada a restablecimientos no confiables; un restablecimiento iniciado desde Ajustes normalmente no activa FRP. La prueba objetivo aquí es el restablecimiento físico/no confiable, no el botón de Ajustes.
 - No activar esta política en equipos de producción ni en el dispositivo de pruebas hasta validar soporte y el flujo de recuperación.
 - Mantener la política fail-closed ante errores de red o configuración. No borrar la allowlist por timeout.
 - Debe existir un procedimiento administrativo documentado para rotación/revocación de la cuenta autorizada.
@@ -40,4 +43,4 @@ La cuenta administrativa confirmada por el propietario del proyecto se mantiene 
 7. La prueba se realiza primero en un dispositivo de laboratorio que pueda recuperarse; no usar el Cloud Mobile activo como primer ensayo.
 
 ## Estado
-Documento de especificación y criterios de aceptación. No constituye una implementación ni una confirmación de que EFRP esté activo. La integración de código Android/backend y la validación de compilación siguen pendientes.
+Integración Android aislada parcial: se añadió un helper `applyFrpPolicy` y el workflow lo inyecta en las fuentes extraídas antes de compilar. El helper aún no está conectado al backend ni se ejecuta en el dispositivo. La compilación y la validación de compatibilidad en un equipo de laboratorio siguen pendientes.
