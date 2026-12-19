@@ -1309,7 +1309,6 @@ app.get('/api/admin/devices', admin, async (req, res, next) => {
         SELECT id, action, status
         FROM device_commands
         WHERE device_id=d.id
-          AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
           AND status IN ('SENT','PROCESSING')
         ORDER BY created_at DESC, id DESC
         LIMIT 1
@@ -1433,7 +1432,6 @@ app.post('/api/admin/devices/:id/lock', admin, async (req, res, next) => {
     const pendingCommand = await pool.query(
       `SELECT id FROM device_commands
        WHERE device_id=$1
-         AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
          AND status IN ('SENT','PROCESSING')
        LIMIT 1`,
       [device.id]
@@ -1512,7 +1510,6 @@ app.post('/api/admin/devices/:id/unlock', admin, async (req, res, next) => {
     const pendingCommand = await pool.query(
       `SELECT id FROM device_commands
        WHERE device_id=$1
-         AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
          AND status IN ('SENT','PROCESSING')
        LIMIT 1`,
       [device.id]
