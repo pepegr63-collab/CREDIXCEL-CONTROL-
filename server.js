@@ -1582,6 +1582,14 @@ app.post('/api/admin/devices/:id/authorize-factory-reset', admin, async (req, re
       await client.query('ROLLBACK'); transactionOpen = false; client.release(); client = null;
       return res.status(503).json({ error: 'La clave privada RSA de restablecimiento no coincide con la clave pública integrada en Android o no está configurada.' });
     }
+    await client.query(
+      `UPDATE device_commands
+       SET status='FAILED', completed_at=$2, result='FACTORY_RESET_AUTHORIZATION_EXPIRED_BEFORE_CONFIRMATION'
+       WHERE device_id=$1 AND action='AUTHORIZE_FACTORY_RESET'
+         AND status IN ('SENT','PROCESSING')
+         AND COALESCE((payload->>'expiresAt')::bigint, 0) <= $3`,
+      [device.id, now(), Date.now()]
+    );
     const pending = await client.query(
       "SELECT id FROM device_commands WHERE device_id=$1 AND status IN ('SENT','PROCESSING') LIMIT 1",
       [device.id]
@@ -1601,6 +1609,12 @@ app.post('/api/admin/devices/:id/authorize-factory-reset', admin, async (req, re
       "INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at,payload) VALUES($1,$2,'AUTHORIZE_FACTORY_RESET','SENT',$3,$3,$4::jsonb)",
       [commandId, device.id, now(), JSON.stringify(payload)]
     );
+    const actor = req.adminClaims?.sub || req.adminClaims?.role || 'admin';
+    await client.query(
+      'INSERT INTO audit(id,action,entity,entity_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6)',
+      [id(), 'FACTORY_RESET_AUTHORIZATION_QUEUED', 'device', device.id,
+        'admin=' + actor + '; commandId=' + commandId + '; expiresAt=' + new Date(signed.payload.expiresAt).toISOString(), now()]
+    );
     await client.query('COMMIT');
     transactionOpen = false;
     client.release();
@@ -1610,11 +1624,11 @@ app.post('/api/admin/devices/:id/authorize-factory-reset', admin, async (req, re
       await firebaseMessaging.send({
         token: device.fcm_token,
         data: { commandId, deviceId: device.id, action: 'AUTHORIZE_FACTORY_RESET' },
-        android: { priority: 'high' }
+        android: { priority: 'high', ttl: 30 * 60 * 1000 }
       });
-      const actor = req.adminClaims?.sub || req.adminClaims?.role || 'admin';
       await audit('FACTORY_RESET_AUTHORIZATION_SENT', 'device', device.id,
-        'admin=' + actor + '; commandId=' + commandId + '; expiresAt=' + new Date(signed.payload.expiresAt).toISOString());
+        'commandId=' + commandId + '; expiresAt=' + new Date(signed.payload.expiresAt).toISOString())
+        .catch(error => console.error('FACTORY_RESET_AUTH_SENT_AUDIT_FAILED:', error.message));
       res.json({
         queued: true, commandId, expiresAt: new Date(signed.payload.expiresAt).toISOString(),
         message: 'Autorización firmada enviada. Android permitirá el restablecimiento durante un máximo de 30 minutos; no ejecuta el restablecimiento.'
