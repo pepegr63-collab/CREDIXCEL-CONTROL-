@@ -29,9 +29,10 @@ replace_once(
         val bootPrefs = context.createDeviceProtectedStorageContext()
             .getSharedPreferences("credixcel_boot_state", Context.MODE_PRIVATE)
         val active = bootPrefs.getBoolean("factory_reset_authorization_active", false)
+        val bootInvalidated = bootPrefs.getBoolean("factory_reset_authorization_boot_invalidated", false)
         val expiresAt = bootPrefs.getLong("factory_reset_authorization_expires_at", 0L)
         val userManager = context.getSystemService(UserManager::class.java)
-        return if (active && expiresAt > System.currentTimeMillis()) {
+        return if (active && !bootInvalidated && expiresAt > System.currentTimeMillis()) {
             applyFactoryResetPolicy(context, false) &&
                 !userManager.hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)
         } else {
@@ -195,12 +196,14 @@ object FactoryResetAuthorization {
             val prefs = context.getSharedPreferences("credixcel", Context.MODE_PRIVATE)
             require(prefs.edit()
                 .putBoolean("factory_reset_authorization_active", true)
+                .putBoolean("factory_reset_authorization_boot_invalidated", false)
                 .putLong("factory_reset_authorization_expires_at", expiresAt)
                 .commit())
             require(context.createDeviceProtectedStorageContext()
                 .getSharedPreferences("credixcel_boot_state", Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean("factory_reset_authorization_active", true)
+                .putBoolean("factory_reset_authorization_boot_invalidated", false)
                 .putLong("factory_reset_authorization_expires_at", expiresAt)
                 .commit())
 
@@ -228,14 +231,27 @@ object FactoryResetAuthorization {
         val bootPrefs = context.createDeviceProtectedStorageContext()
             .getSharedPreferences("credixcel_boot_state", Context.MODE_PRIVATE)
         if (!bootPrefs.getBoolean("factory_reset_authorization_active", false)) return
-        // A reboot invalidates the temporary window. Reapply immediately, even if the
-        // device was powered off before the 30-minute worker could execute.
+        // Invalidate the grant BEFORE attempting policy restoration. If Android
+        // temporarily refuses the restriction change, normal policy refreshes must
+        // remain fail-closed and must never reopen the reboot-invalidated window.
+        bootPrefs.edit().putBoolean("factory_reset_authorization_boot_invalidated", true).commit()
+        context.getSharedPreferences("credixcel", Context.MODE_PRIVATE)
+            .edit().putBoolean("factory_reset_authorization_boot_invalidated", true).commit()
         val restored = DeviceActions.applyFactoryResetPolicy(context, true)
         if (restored) {
             clearState(context, "")
             BootTrace.record(context, "FACTORY_RESET_AUTH_REVOKED_ON_BOOT")
         } else {
-            Log.e(TAG, "Could not restore factory-reset restriction during boot")
+            Log.e(TAG, "Could not restore factory-reset restriction during boot; scheduling retry")
+            val request = OneTimeWorkRequestBuilder<FactoryResetExpiryWorker>()
+                .setInitialDelay(0L, TimeUnit.MILLISECONDS)
+                .setInputData(Data.Builder().putString("deviceId", "boot-recovery").build())
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "credixcel-factory-reset-boot-restore",
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
         }
     }
 
@@ -244,6 +260,7 @@ object FactoryResetAuthorization {
             context.getSharedPreferences("credixcel", Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean("factory_reset_authorization_active", false)
+                .putBoolean("factory_reset_authorization_boot_invalidated", false)
                 .remove("factory_reset_authorization_expires_at")
                 .commit()
         }
@@ -251,6 +268,7 @@ object FactoryResetAuthorization {
             .getSharedPreferences("credixcel_boot_state", Context.MODE_PRIVATE)
             .edit()
             .putBoolean("factory_reset_authorization_active", false)
+            .putBoolean("factory_reset_authorization_boot_invalidated", false)
             .remove("factory_reset_authorization_expires_at")
             .commit()
         if (deviceId.isNotBlank()) {
