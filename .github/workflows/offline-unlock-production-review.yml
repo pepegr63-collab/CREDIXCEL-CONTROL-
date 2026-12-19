@@ -94,6 +94,12 @@ jobs:
             ) THEN
               RAISE EXCEPTION 'devices.config_password_hash migration missing';
             END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema='public' AND table_name='device_commands' AND column_name='payload'
+            ) THEN
+              RAISE EXCEPTION 'device_commands.payload migration missing';
+            END IF;
           END $$;
           SQL
           echo "PASS: server started, health endpoint responded, and PostgreSQL schema migrations completed."
@@ -128,6 +134,54 @@ jobs:
             throw new Error('Staging-only self-test UI must not be present in production review branch.');
           }
           console.log('PASS: server syntax, offline token/redeem contract, Android ID binding, panel token display, and staging-test exclusion.');
+          NODE
+      - name: Verify temporary Factory Reset authorization contract
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const server = fs.readFileSync('server.js', 'utf8');
+          const panel = fs.readFileSync('public/index.html', 'utf8');
+          const requiredServer = [
+            'FACTORY_RESET_AUTH_PUBLIC_KEY_DER_BASE64',
+            'FACTORY_RESET_AUTH_PRIVATE_KEY_PEM',
+            'function factoryResetAuthKeyMatchesPublicKey',
+            'function issueFactoryResetAuthorization',
+            "app.post('/api/admin/devices/:id/authorize-factory-reset'",
+            "authorization: result.rows[0].payload?.authorization || null",
+            "action === 'AUTHORIZE_FACTORY_RESET'",
+            'FACTORY_RESET_AUTHORIZATION_QUEUED',
+            'FACTORY_RESET_AUTHORIZATION_EXECUTED',
+            'factory_reset_auth_key_matches',
+            "ALTER TABLE device_commands ADD COLUMN IF NOT EXISTS payload JSONB",
+            "ttl: 30 * 60 * 1000",
+            "FACTORY_RESET_AUTHORIZATION_EXPIRED_BEFORE_CONFIRMATION"
+          ];
+          for (const marker of requiredServer) {
+            if (!server.includes(marker)) throw new Error('Missing Factory Reset server guard: ' + marker);
+          }
+          const factoryHelper = server.slice(
+            server.indexOf('const FACTORY_RESET_AUTH_PUBLIC_KEY_DER_BASE64'),
+            server.indexOf('function issueOfflineUnlockToken')
+          );
+          if (factoryHelper.includes('OFFLINE_UNLOCK_PRIVATE_KEY_PEM')) {
+            throw new Error('Factory Reset must use its own RSA key, not the financial offline-unlock key.');
+          }
+          const requiredPanel = [
+            'Autorizar restablecimiento (30 minutos)',
+            'No ejecuta el borrado ni modifica el bloqueo financiero.',
+            'factory_reset_auth_key_matches'
+          ];
+          for (const marker of requiredPanel) {
+            if (!panel.includes(marker)) throw new Error('Missing Factory Reset panel guard: ' + marker);
+          }
+          const resetRoute = server.slice(
+            server.indexOf("app.post('/api/admin/devices/:id/authorize-factory-reset'"),
+            server.indexOf("app.post('/api/admin/devices/:id/ping'")
+          );
+          for (const guard of ['enrollment_complete', 'device_owner_confirmed', 'fcm_token', 'android_id', 'firebaseMessaging', 'factoryResetAuthKeyMatchesPublicKey']) {
+            if (!resetRoute.includes(guard)) throw new Error('Missing Factory Reset eligibility guard: ' + guard);
+          }
+          console.log('PASS: separate RSA key, signed claim delivery, device binding, 30-minute TTL/expiry, audit, and financing separation.');
           NODE
       - name: Exercise offline authorization lifecycle against PostgreSQL
         run: node scripts/test-offline-unlock-security.mjs
