@@ -217,12 +217,32 @@ object FactoryResetAuthorization {
             true
         }.getOrElse {
             Log.e(TAG, "Factory-reset authorization rejected; restriction remains or is restored", it)
+            // A failed activation must never leave a persisted grant that a later policy
+            // refresh could reopen. Mark it invalid before trying to restore the restriction.
+            context.createDeviceProtectedStorageContext()
+                .getSharedPreferences("credixcel_boot_state", Context.MODE_PRIVATE)
+                .edit().putBoolean("factory_reset_authorization_boot_invalidated", true).commit()
+            context.getSharedPreferences("credixcel", Context.MODE_PRIVATE)
+                .edit().putBoolean("factory_reset_authorization_boot_invalidated", true).commit()
             val restored = runCatching { DeviceActions.applyFactoryResetPolicy(context, true) }.getOrDefault(false)
             val restrictionConfirmed = runCatching {
                 context.getSystemService(UserManager::class.java)
                     .hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)
             }.getOrDefault(false)
-            if (restored && restrictionConfirmed) clearState(context, deviceId)
+            if (restored && restrictionConfirmed) {
+                clearState(context, deviceId)
+            } else {
+                Log.e(TAG, "Factory-reset restriction restoration failed; scheduling immediate retry")
+                val request = OneTimeWorkRequestBuilder<FactoryResetExpiryWorker>()
+                    .setInitialDelay(0L, TimeUnit.MILLISECONDS)
+                    .setInputData(Data.Builder().putString("deviceId", deviceId).build())
+                    .build()
+                WorkManager.getInstance(context).enqueueUniqueWork(
+                    "credixcel-factory-reset-failed-activation-$deviceId",
+                    ExistingWorkPolicy.REPLACE,
+                    request
+                )
+            }
             false
         }
     }
