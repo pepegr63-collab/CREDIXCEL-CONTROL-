@@ -337,14 +337,6 @@ replace_once(
 )
 
 print("PASS: signed 30-minute factory-reset authorization, expiry worker, boot fail-closed guard, and financial-UNLOCK separation applied.")
-, r'\g<1>80', gradleText)
-gradleText, nameCount = re.subn(
-    r'(?m)^(\s*versionName\s*=\s*)"1\.4\.11-offline-unlock-r10-unlock-resume"\s*$',
-    r'\g<1>"1.4.12-temporary-factory-reset-r3"', gradleText
-)
-if codeCount != 1 or nameCount != 1:
-    raise SystemExit(f"version bump failed: code={codeCount}, name={nameCount}")
-gradle.write_text(gradleText, encoding="utf-8")
 
 # Independent verifier and expiry worker. Signature verification uses the same
 # dedicated Factory Reset RSA public key, with a strict purpose/domain-separated payload.
