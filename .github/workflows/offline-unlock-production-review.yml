@@ -127,7 +127,7 @@ jobs:
           if (server.includes('/api/admin/offline-unlock/self-test')) {
             throw new Error('Staging-only self-test endpoint must not be present in production review branch.');
           }
-          if (!panel.includes('Código de liberación manual sin conexión')) {
+          if (!panel.includes('PIN de liberación manual sin conexión')) {
             throw new Error('Panel is missing the per-device offline authorization section.');
           }
           if (panel.includes('offlineUnlockSelfTestSection')) {
