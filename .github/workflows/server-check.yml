@@ -11,6 +11,7 @@ on:
   pull_request:
     branches:
       - feature/imei-panel-postgres
+      - integration/1.4.5-production-panel-live
     paths:
       - 'server.js'
       - 'public/index.html'
