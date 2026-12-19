@@ -224,7 +224,7 @@ const audit = (action, entity, entityId, details = '') =>
 function admin(req, res, next) {
   const h = req.headers.authorization || '';
   try {
-    jwt.verify(h.replace('Bearer ', ''), process.env.ADMIN_SECRET);
+    req.adminClaims = jwt.verify(h.replace('Bearer ', ''), process.env.ADMIN_SECRET);
     next();
   } catch {
     res.status(401).json({ error: 'Unauthorized' });
