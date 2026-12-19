@@ -44,6 +44,7 @@ on:
       - feature/offline-unlock-six-digit-r8
       - fix/fcm-command-ack-r9
       - feature/temporary-factory-reset-auth-r11
+      - feature/factory-reset-public-key-r2
     paths:
       - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
       - '.github/workflows/fixed12-review-build.yml'
@@ -664,7 +665,7 @@ jobs:
           SERVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt"
           python3 scripts/validate-fcm-command-ack-r9.py "$PROJECT_DIR"
 
-      - name: Integrate signed temporary factory-reset authorization (1.4.12-r1)
+      - name: Integrate signed temporary factory-reset authorization with dedicated RSA key (1.4.12-r3)
         shell: bash
         run: |
           set -euo pipefail
@@ -673,9 +674,14 @@ jobs:
           grep -q 'FACTORY_RESET_AUTHORIZATION' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
           grep -q 'FACTORY_RESET_AUTH_ACTIVE' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
           grep -q 'maintainFactoryResetPolicy' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
+          grep -q 'factory_reset_authorization_boot_invalidated' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
+          grep -q 'factory_reset_authorization_boot_invalidated' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
+          grep -q 'credixcel-factory-reset-boot-restore' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
+          grep -q 'credixcel-factory-reset-failed-activation' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
+          grep -q 'Factory-reset restriction restoration failed' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
           grep -q 'factory_reset_authorization_expires_at' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
-          grep -q 'versionCode = 78' "$PROJECT_DIR/android/app/build.gradle.kts"
-          grep -q '1.4.12-temporary-factory-reset-r1' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q 'versionCode = 80' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.12-temporary-factory-reset-r3' "$PROJECT_DIR/android/app/build.gradle.kts"
           grep -q "AUTHORIZE_FACTORY_RESET" server.js
           grep -q "issueFactoryResetAuthorization" server.js
           grep -q "FACTORY_RESET_AUTHORIZATION_EXECUTED" server.js
@@ -733,7 +739,7 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
           test -x "$APKSIGNER"
           test -x "$AAPT"
-          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='78' versionName='1\\.4\\.12-temporary-factory-reset-r1'"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='80' versionName='1\\.4\\.12-temporary-factory-reset-r3'"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           PROD_PUB='MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqI1GhvHW7gabxG0HskRuWJJjc9UhNtBy+6YqQRutix0H8yecN3UEBJOFapvdf+I6skBAdHdEG65j1iSxbKaTnuGnqmplkxN1Maty4B4USUTPOHfhFDO0eapHEZIACHy1108PLPdCBoxLdbqhCC70iMaBTc2mVyKqu0rpj+9GxPkIAvmi8cIV7fiSP/gSZKOUHzlhxTO4Cd4t8sxMjdoBS7RqT4C75mvU0IFHsdQta1cOQQrJi7V5sxq9KpEeumYqDsQ/b7r60OUdkSE7Rficd0iAQ8A3LNNl+xll/XjE6P6ccRP2k3xcvrAEIWZ+oLr7s37SWAv2+fDECp06qOWRLQIDAQAB'
           DEX_DIR="$RUNNER_TEMP/credixcel-dex"
@@ -747,10 +753,18 @@ jobs:
             if grep -aFq "$PROD_PUB" "$DEX"; then KEY_FOUND=true; break; fi
           done < "$DEX_DIR/list.txt"
           test "$KEY_FOUND" = true
+          # Independently verify the dedicated Factory Reset public key embedded in the APK.
+          FACTORY_RESET_PUB='MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqnhb+UPJnKUk41fwAo9X0u0gf9Pw4yXvd9gT8UZyuwPXvR4T8v6kFA64QqIi6DBxiAZ0yTr8lN/03C/KvZx5rUL7h7bUDZrOqo9wEp6hPk967bXpbb+/Lbs7wWuI/Na8/wHkUCwgZ+eoXX3z5FiKZ4UPIIZWtfi0lDgfawflqXTpxMv6qAKpw5XI2Kk4BK0KWZMyeK6/Voj3SuoVXn0NR3pEhjvCsolkrB3TpP7eCMV9nR9TR1/+cajaunB+OlUsJg3aQ8glQkQ27TeKTcUfSWP04tsm/bTsUQTa+dRcMQkHUaTr4UDGQUxSCM5PNmyFTM0jMCheZDU/80moXlJrcwIDAQAB'
+          RESET_KEY_FOUND=false
+          while IFS= read -r ENTRY; do
+            DEX="$DEX_DIR/$(basename "$ENTRY")"
+            if grep -aFq "$FACTORY_RESET_PUB" "$DEX"; then RESET_KEY_FOUND=true; break; fi
+          done < "$DEX_DIR/list.txt"
+          test "$RESET_KEY_FOUND" = true
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.12-temporary-factory-reset-r1
+          name: CREDIXCEL-Control-1.4.12-temporary-factory-reset-r3
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
