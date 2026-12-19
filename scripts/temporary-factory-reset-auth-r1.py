@@ -109,7 +109,8 @@ replace_once(
 
 # Version is bumped only after all source changes are applied.
 gradleText = gradle.read_text(encoding="utf-8")
-gradleText, codeCount = re.subn(r'(?m)^(\s*versionCode\s*=\s*)77\s*
+gradleText, codeCount = re.subn(r'(?m)^(\s*versionCode\s*=\s*)77\s*$', r'\g<1>80', gradleText)
+gradleText, nameCount = re.subn(
     r'(?m)^(\s*versionName\s*=\s*)"1\.4\.11-offline-unlock-r10-unlock-resume"\s*$',
     r'\g<1>"1.4.12-temporary-factory-reset-r3"', gradleText
 )
