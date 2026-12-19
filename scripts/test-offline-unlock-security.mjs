@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
 const { Client } = pg;
+let testServerPath;
 const port = 3217;
 const baseUrl = `http://127.0.0.1:${port}`;
 const deviceId = crypto.randomUUID();
@@ -14,6 +17,21 @@ const { privateKey } = crypto.generateKeyPairSync('rsa', {
   privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
   publicKeyEncoding: { type: 'spki', format: 'pem' }
 });
+
+// Create an isolated test copy whose embedded offline-unlock fingerprint matches
+// this ephemeral CI key. Production server.js keeps its real embedded fingerprint.
+const testPublicDer = crypto.createPublicKey(privateKey).export({ type: 'spki', format: 'der' });
+const testFingerprint = crypto.createHash('sha256').update(testPublicDer).digest('hex');
+const productionServerPath = new URL('../server.js', import.meta.url);
+testServerPath = new URL(`../.credixcel-offline-test-${deviceId}.mjs`, import.meta.url);
+let testServerSource = await fs.readFile(productionServerPath, 'utf8');
+const fingerprintMarker = /const OFFLINE_UNLOCK_EMBEDDED_PUBLIC_KEY_SHA256 = '[a-f0-9]+';/;
+assert.match(testServerSource, fingerprintMarker, 'Expected the production offline-unlock fingerprint marker');
+testServerSource = testServerSource.replace(
+  fingerprintMarker,
+  `const OFFLINE_UNLOCK_EMBEDDED_PUBLIC_KEY_SHA256 = '${testFingerprint}';`
+);
+await fs.writeFile(testServerPath, testServerSource, 'utf8');
 
 const db = new Client({ connectionString: process.env.DATABASE_URL });
 let server;
@@ -66,7 +84,7 @@ async function redeem(token) {
 try {
   assert.ok(process.env.DATABASE_URL, 'DATABASE_URL is required');
   await db.connect();
-  server = spawn(process.execPath, ['server.js'], {
+  server = spawn(process.execPath, [fileURLToPath(testServerPath)], {
     env: {
       ...process.env,
       PORT: String(port),
@@ -388,6 +406,7 @@ try {
     server.kill('SIGTERM');
     await new Promise(resolve => server.once('exit', resolve));
   }
+  if (testServerPath) await fs.rm(testServerPath, { force: true }).catch(() => {});
   if (db._connected) {
     await db.query('DELETE FROM device_offline_unlocks WHERE device_id=$1', [deviceId]).catch(() => {});
     await db.query('DELETE FROM device_offline_unlock_attempts WHERE device_id=$1', [deviceId]).catch(() => {});
