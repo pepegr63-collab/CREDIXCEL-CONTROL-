@@ -17,6 +17,7 @@ on:
       - "CREDIXCEL-Control-fixed7-sin-bloqueos.zip"
   push:
     paths:
+      - "scripts/restore_config_password_guard.py"
       - ".github/workflows/android.yml"
       - "scripts/prepare_android_fcm.py"
       - "scripts/prepare_efrp_android.py"
