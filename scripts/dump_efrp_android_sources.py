@@ -2,6 +2,7 @@
 """Emit complete, bounded Android integration source files for the EFRP wiring review."""
 from pathlib import Path
 import base64
+import zipfile
 
 root = Path("buildsrc/CREDIXCEL-Control/android/app/src/main")
 if not root.exists():
@@ -15,6 +16,11 @@ for path in sorted(root.rglob("*.kt")):
 
 if not found:
     raise SystemExit("EFRP_SOURCE_DUMP=FAIL: no se localizaron fuentes Kotlin objetivo")
+
+bundle = Path("efrp-android-source-snapshot.zip")
+with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    for path in found:
+        archive.write(path, path.relative_to(root))
 
 for path in found:
     print("\\n=== EFRP_SOURCE_BEGIN:" + path.as_posix() + " ===")
