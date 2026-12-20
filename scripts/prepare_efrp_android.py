@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
-"""Inject the isolated EFRP helper into the Android source extracted by android.yml.
-
-No account identifiers are stored here. The helper accepts a server-supplied list
-at runtime; wiring that authenticated provisioning response is a separate step.
-"""
+"""Inject or audit the isolated EFRP helper in extracted Android sources."""
 from pathlib import Path
+import re
 
 candidates = [
     Path("buildsrc/CREDIXCEL-Control/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"),
@@ -14,44 +11,77 @@ target = next((p for p in candidates if p.is_file()), None)
 if target is None:
     raise SystemExit("No se encontró DeviceActions.kt en las fuentes Android extraídas.")
 
-text = target.read_text(encoding="utf-8")
-marker = "    // CREDIXCEL_EFRP_ADMIN_POLICY_R1"
-# The source archive may already contain the helper without our marker.
-# Detect the Kotlin declaration itself to prevent duplicate overloads.
-import re
-if marker in text or re.search(
-    r"\bfun\s+applyFrpPolicy\s*\(\s*context\s*:\s*Context",
-    text,
-):
-    print("EFRP helper already present in DeviceActions.kt; no changes needed.")
+source = target.read_text(encoding="utf-8")
+pattern = re.compile(r"\\bfun\\s+applyFrpPolicy\\s*\\(\\s*context\\s*:\\s*Context")
+match = pattern.search(source)
+
+if match:
+    # Extract the complete Kotlin function using balanced braces, ignoring braces in strings/comments.
+    start = source.rfind("\n", 0, match.start()) + 1
+    brace_start = source.find("{", match.end())
+    if brace_start < 0:
+        raise SystemExit("EFRP audit: declaration found but function body is missing.")
+    depth = 0
+    in_string = False
+    escaped = False
+    end = None
+    for i in range(brace_start, len(source)):
+        ch = source[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                end = i + 1
+                break
+    if end is None:
+        raise SystemExit("EFRP audit: function braces are unbalanced.")
+    function = source[start:end]
+    print("EFRP_AUDIT_BEGIN")
+    print(function)
+    print("EFRP_AUDIT_END")
+    required = [
+        "Build.VERSION_CODES.R",
+        "isDeviceOwner(context)",
+        "FactoryResetProtectionPolicy.Builder()",
+        "setFactoryResetProtectionAccounts",
+        "setFactoryResetProtectionEnabled(true)",
+        "setFactoryResetProtectionPolicy",
+        "getFactoryResetProtectionPolicy",
+        "FRP_CONFIG_CHANGED",
+    ]
+    missing = [token for token in required if token not in function]
+    if missing:
+        print("EFRP_AUDIT_MISSING=" + ",".join(missing))
+        raise SystemExit("EFRP helper exists but does not meet the expected implementation checks.")
+    print("EFRP_AUDIT_CHECKS=PASS")
     raise SystemExit(0)
 
-import_line = "import android.app.admin.FactoryResetProtectionPolicy"
-if import_line not in text:
+print("EFRP helper not found; injecting the reviewed implementation.")
+marker = "import android.app.admin.FactoryResetProtectionPolicy"
+if marker not in source:
     anchor = "import android.app.admin.DevicePolicyManager"
-    if anchor not in text:
+    if anchor not in source:
         raise SystemExit("DeviceActions.kt no contiene el import esperado de DevicePolicyManager.")
-    text = text.replace(anchor, anchor + "\n" + import_line, 1)
+    source = source.replace(anchor, anchor + "\\n" + marker, 1)
 
 method = r'''
     // CREDIXCEL_EFRP_ADMIN_POLICY_R1
-    /**
-     * Applies the Android Enterprise FRP allowlist.
-     *
-     * accountIds must be Google account user IDs supplied by the authenticated
-     * CREDIXCEL provisioning service. Email addresses and device identifiers
-     * are intentionally rejected. This method is not called automatically.
-     *
-     * On Device Owner devices Android documents this policy for untrusted
-     * resets; a reset initiated from Settings may not trigger FRP.
-     */
     fun applyFrpPolicy(context: Context, enabled: Boolean, accountIds: List<String>): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isDeviceOwner(context)) return false
-
         val normalizedIds = accountIds.map { it.trim() }.distinct()
         if (enabled && normalizedIds.isEmpty()) return false
         if (normalizedIds.any { !it.matches(Regex("[0-9]{10,30}")) }) return false
-
         return try {
             val manager = dpm(context)
             val policy = if (enabled) {
@@ -59,29 +89,23 @@ method = r'''
                     .setFactoryResetProtectionAccounts(normalizedIds)
                     .setFactoryResetProtectionEnabled(true)
                     .build()
-            } else {
-                null
-            }
-
+            } else null
             manager.setFactoryResetProtectionPolicy(admin(context), policy)
             if (enabled) {
-                val changed = Intent("com.google.android.gms.auth.FRP_CONFIG_CHANGED")
-                    .setPackage("com.google.android.gms")
-                context.sendBroadcast(changed)
+                context.sendBroadcast(
+                    Intent("com.google.android.gms.auth.FRP_CONFIG_CHANGED")
+                        .setPackage("com.google.android.gms")
+                )
             }
             val applied = manager.getFactoryResetProtectionPolicy(admin(context))
-            if (!enabled) {
-                applied == null
-            } else {
-                applied != null &&
-                    applied.isFactoryResetProtectionEnabled &&
-                    applied.factoryResetProtectionAccounts.toSet() == normalizedIds.toSet()
-            }
+            if (!enabled) applied == null else
+                applied != null && applied.isFactoryResetProtectionEnabled &&
+                applied.factoryResetProtectionAccounts.toSet() == normalizedIds.toSet()
         } catch (e: SecurityException) {
-            android.util.Log.e("CREDIXCEL-EFRP", "EFRP rejected: Device Owner permission unavailable", e)
+            android.util.Log.e("CREDIXCEL-EFRP", "EFRP permission unavailable", e)
             false
         } catch (e: UnsupportedOperationException) {
-            android.util.Log.e("CREDIXCEL-EFRP", "EFRP unsupported by this device/OEM", e)
+            android.util.Log.e("CREDIXCEL-EFRP", "EFRP unsupported", e)
             false
         } catch (e: RuntimeException) {
             android.util.Log.e("CREDIXCEL-EFRP", "EFRP application/readback failed", e)
@@ -89,10 +113,9 @@ method = r'''
         }
     }
 '''
-# Insert immediately before the object's final closing brace.
-pos = text.rfind("\n}")
+pos = source.rfind("\\n}")
 if pos < 0:
     raise SystemExit("No se encontró el cierre final del objeto DeviceActions.")
-text = text[:pos] + "\n" + method + text[pos:]
-target.write_text(text, encoding="utf-8")
+source = source[:pos] + "\\n" + method + source[pos:]
+target.write_text(source, encoding="utf-8")
 print(f"EFRP helper injected into {target}")
