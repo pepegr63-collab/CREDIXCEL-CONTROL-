@@ -10,6 +10,7 @@ on:
       - "scripts/prepare_android_fcm.py"
       - "scripts/prepare_efrp_android.py"
       - "scripts/prepare_efrp_android_wiring.py"
+      - "scripts/restore_config_password_guard.py"
       - "scripts/inspect_efrp_android_wiring.py"
       - "scripts/dump_efrp_android_sources.py"
       - "CREDIXCEL-Control-fixed7-sin-bloqueos.zip"
@@ -68,6 +69,11 @@ jobs:
 
       - name: Integrar autorización EFRP autenticada en Android
         run: python3 scripts/prepare_efrp_android_wiring.py
+
+      - name: Restaurar protección de configuración por contraseña administrativa
+        run: |
+          set -euo pipefail
+          python3 scripts/restore_config_password_guard.py buildsrc/CREDIXCEL-Control
 
       - name: Inspeccionar puntos de integración EFRP Android
         run: python3 scripts/inspect_efrp_android_wiring.py
