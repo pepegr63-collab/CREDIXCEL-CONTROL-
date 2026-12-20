@@ -15,7 +15,7 @@ if target is None:
     raise SystemExit("No se encontró DeviceActions.kt en las fuentes Android extraídas.")
 
 text = target.read_text(encoding="utf-8")
-marker = "    // CREDIXCEL_EFRP_ADMIN_POLICY_R1"
+marker = "    // CREDIXCEL_EFRP_ADMIN_POLICY_R2"
 if marker in text:
     print("EFRP helper already integrated; no changes needed.")
     raise SystemExit(0)
@@ -58,6 +58,11 @@ method = r'''
             }
 
             manager.setFactoryResetProtectionPolicy(admin(context), policy)
+            if (enabled) {
+                val changed = Intent("com.google.android.gms.auth.FRP_CONFIG_CHANGED")
+                    .setPackage("com.google.android.gms")
+                context.sendBroadcast(changed)
+            }
             val applied = manager.getFactoryResetProtectionPolicy(admin(context))
             if (!enabled) {
                 applied == null
