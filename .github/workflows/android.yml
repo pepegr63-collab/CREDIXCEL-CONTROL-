@@ -11,6 +11,7 @@ on:
       - "scripts/prepare_efrp_android.py"
       - "scripts/prepare_efrp_android_wiring.py"
       - "scripts/restore_config_password_guard.py"
+      - "scripts/restore_config_password_guard.py"
       - "scripts/inspect_efrp_android_wiring.py"
       - "scripts/dump_efrp_android_sources.py"
       - "CREDIXCEL-Control-fixed7-sin-bloqueos.zip"
@@ -115,10 +116,10 @@ jobs:
           "$APKANALYZER" manifest print "$APK" > manifest.txt
           echo "=== Manifiesto ==="
           cat manifest.txt
-          grep -q 'android:versionCode="100"' manifest.txt
-          grep -q 'android:versionName="1.4.13-r1"' manifest.txt
+          grep -q 'android:versionCode="101"' manifest.txt
+          grep -q 'android:versionName="1.4.13-r2"' manifest.txt
           grep -q 'package="com.credixcel.control"' manifest.txt
-          echo "APK_IDENTITY_CHECK=PASS (com.credixcel.control 1.4.13-r1 / 100)"
+          echo "APK_IDENTITY_CHECK=PASS (com.credixcel.control 1.4.13-r2 / 101)"
 
       - name: Guardar APK y manifiesto
         uses: actions/upload-artifact@v4
