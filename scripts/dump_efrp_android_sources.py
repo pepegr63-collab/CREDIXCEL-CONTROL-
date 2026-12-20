@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Emit complete, bounded Android integration source files for the EFRP wiring review."""
+from pathlib import Path
+
+root = Path("buildsrc/CREDIXCEL-Control/android/app/src/main")
+if not root.exists():
+    root = Path("buildsrc/CREDIXCEL-Control")
+
+wanted = {"MainActivity.kt", "Prefs.kt", "Api.kt", "DeviceActions.kt"}
+found = []
+for path in sorted(root.rglob("*.kt")):
+    if path.name in wanted:
+        found.append(path)
+
+if not found:
+    raise SystemExit("EFRP_SOURCE_DUMP=FAIL: no se localizaron fuentes Kotlin objetivo")
+
+for path in found:
+    print("\\n=== EFRP_SOURCE_BEGIN:" + path.as_posix() + " ===")
+    content = path.read_text(encoding="utf-8")
+    # Keep logs bounded; fail rather than silently truncate a file needed for integration.
+    if len(content) > 24000:
+        raise SystemExit("EFRP_SOURCE_DUMP=FAIL: archivo demasiado grande: " + path.name)
+    print(content)
+    print("=== EFRP_SOURCE_END:" + path.name + " ===")
+
+missing = wanted - {p.name for p in found}
+if missing:
+    raise SystemExit("EFRP_SOURCE_DUMP=FAIL: faltan " + ",".join(sorted(missing)))
+print("EFRP_SOURCE_DUMP=PASS")
