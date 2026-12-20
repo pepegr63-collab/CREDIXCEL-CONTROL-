@@ -71,6 +71,13 @@ jobs:
       - name: Inspección completa de fuentes Android EFRP (solo lectura)
         run: python3 scripts/dump_efrp_android_sources.py
 
+      - name: Guardar snapshot de fuentes Android EFRP
+        uses: actions/upload-artifact@v4
+        with:
+          name: EFRP-Android-Source-Snapshot
+          path: efrp-android-source-snapshot.zip
+          if-no-files-found: error
+
       - name: Preparar firma
         shell: bash
         run: |
