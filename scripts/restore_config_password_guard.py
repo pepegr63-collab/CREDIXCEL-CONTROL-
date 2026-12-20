@@ -51,7 +51,7 @@ if "import com.credixcel.control.network.ConfigPasswordVerifyRequest" not in mai
         raise SystemExit("CONFIG_GUARD_FAIL: no se encontró el import EfrpConfigRequest")
     main = main.replace(
         import_anchor,
-        import_anchor + "\\nimport com.credixcel.control.network.ConfigPasswordVerifyRequest",
+        import_anchor + "\nimport com.credixcel.control.network.ConfigPasswordVerifyRequest",
         1
     )
 
