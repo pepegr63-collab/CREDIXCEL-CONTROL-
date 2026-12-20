@@ -65,6 +65,9 @@ jobs:
         run: |
           python3 scripts/prepare_efrp_android.py
 
+      - name: Integrar autorización EFRP autenticada en Android
+        run: python3 scripts/prepare_efrp_android_wiring.py
+
       - name: Inspeccionar puntos de integración EFRP Android
         run: python3 scripts/inspect_efrp_android_wiring.py
 
