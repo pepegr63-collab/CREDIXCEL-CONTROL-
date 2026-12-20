@@ -16,8 +16,14 @@ if target is None:
 
 text = target.read_text(encoding="utf-8")
 marker = "    // CREDIXCEL_EFRP_ADMIN_POLICY_R1"
-if marker in text:
-    print("EFRP helper already integrated; no changes needed.")
+# The source archive may already contain the helper without our marker.
+# Detect the Kotlin declaration itself to prevent duplicate overloads.
+import re
+if marker in text or re.search(
+    r"\bfun\s+applyFrpPolicy\s*\(\s*context\s*:\s*Context",
+    text,
+):
+    print("EFRP helper already present in DeviceActions.kt; no changes needed.")
     raise SystemExit(0)
 
 import_line = "import android.app.admin.FactoryResetProtectionPolicy"
