@@ -34,7 +34,7 @@ if main_marker not in main:
         raise SystemExit("EFRP_WIRING_FAIL: no se encontró la llamada sync en MainActivity")
     replacement = """                                    val api = buildApi(server)
                                     val state = api.sync(mapOf("deviceId" to id, "deviceToken" to token))
-                                    // EFRP is applied only after the authenticated server endpoint confirms
+                                    // EFRP_SERVER_POLICY_APPLIED: apply only after authenticated server confirmation
                                     // enrollment, Device Owner and the exact Android identity.
                                     try {
                                         val androidId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
