@@ -233,12 +233,6 @@ object FcmCommandProcessor {
 ''', encoding="utf-8")
 
 print("Integración FCM preparada; google-services.json validado y archivos Android actualizados.")
-, r'\g<1>"1.4.9-r11"', app_text)
-if code_count != 1 or name_count != 1:
-    raise SystemExit(f"Versionado Android inesperado: versionCode={code_count}, versionName={name_count}")
-if "versionCode = 59" not in app_text or 'versionName = "1.4.9-r11"' not in app_text:
-    raise SystemExit("No se pudo fijar la identidad de versión Android esperada.")
-app_gradle.write_text(app_text, encoding="utf-8")
 
 manifest = app_dir / "src/main/AndroidManifest.xml"
 manifest_text = manifest.read_text(encoding="utf-8")
