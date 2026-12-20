@@ -25,6 +25,16 @@ La cuenta administrativa confirmada por el propietario del proyecto se mantiene 
 - Rechazar listas controladas por el cliente, respuestas sin firma/autenticación y cambios de cuenta fuera del flujo administrativo.
 - No reutilizar claves de autorización de bloqueo/desbloqueo o de Factory Reset temporal.
 
+## Endpoint backend (r2 — pruebas aisladas)
+
+- Variable protegida del servicio de pruebas: `EFRP_ALLOWED_ACCOUNT_IDS`, lista separada por comas con IDs numéricos de Google People API (10–30 dígitos). No definirla en GitHub, en el APK ni en el repositorio.
+- El endpoint `POST /api/device/efrp/config` requiere `deviceId`, `deviceToken` y `androidId`; comprueba token, enrolamiento completo, Device Owner confirmado y coincidencia del Android ID guardado.
+- Respuesta correcta: `{ configured: true, enabled: true, accounts: [...] }`. Incluye `Cache-Control: no-store`.
+- Si no hay variable o su formato no es válido, responde 503 con EFRP deshabilitado y lista vacía. Rechaza más de 10 IDs.
+- Los eventos de auditoría no registran IDs ni correos. La respuesta entrega los IDs al dispositivo autenticado porque Android necesita esos valores para construir la política.
+- Este endpoint todavía no está llamado desde Android. Añadirlo al backend no activa EFRP ni cambia la política de ningún dispositivo.
+- No configurar la variable en producción. El despliegue y la validación del endpoint deben hacerse en el servicio de pruebas aislado.
+
 ## Límites y seguridad
 - EFRP no evita el borrado físico mediante botones o recovery; controla qué cuentas pueden completar la configuración posterior cuando el dispositivo y el fabricante implementan EFRP.
 - La compatibilidad real depende de Android, Device Owner, Google services y del OEM.
