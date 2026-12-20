@@ -15,7 +15,7 @@ if target is None:
     raise SystemExit("No se encontró DeviceActions.kt en las fuentes Android extraídas.")
 
 text = target.read_text(encoding="utf-8")
-marker = "    // CREDIXCEL_EFRP_ADMIN_POLICY_R2"
+marker = "    // CREDIXCEL_EFRP_ADMIN_POLICY_R1"
 if marker in text:
     print("EFRP helper already integrated; no changes needed.")
     raise SystemExit(0)
