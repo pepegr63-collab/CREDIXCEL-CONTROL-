@@ -36,6 +36,10 @@ if main_marker not in main:
         raise SystemExit("EFRP_WIRING_FAIL: no se encontró la llamada sync en MainActivity")
     replacement = """                                    val api = buildApi(server)
                                     val state = api.sync(mapOf("deviceId" to id, "deviceToken" to token))
+                                    lastStatus = state.status
+                                    contractStatus = state.contractStatus
+                                    serverMessage = state.message.orEmpty()
+                                    info = "Sincronización completada correctamente."
                                     // EFRP_SERVER_POLICY_APPLIED: apply only after authenticated server confirmation
                                     // enrollment, Device Owner and the exact Android identity.
                                     try {
@@ -47,6 +51,8 @@ if main_marker not in main:
                                             info = if (applied) "EFRP_SERVER_POLICY_APPLIED: protección FRP confirmada por Android." else "Sincronización correcta; Android no pudo confirmar la política EFRP."
                                         } else if (!policy.configured) {
                                             info = "Sincronización correcta; EFRP no está configurado en el servidor."
+                                        } else {
+                                            info = "Sincronización correcta; la política EFRP del servidor está deshabilitada."
                                         }
                                     } catch (efrpError: Exception) {
                                         // Fail closed: network/config errors never clear or weaken an existing policy.
@@ -68,6 +74,7 @@ checks = {
     "policy_after_server_response": "policy.configured && policy.enabled" in main_check,
     "device_owner_helper": "DeviceActions.applyFrpPolicy(this@MainActivity, true, policy.accounts)" in main_check,
     "no_clear_on_error": "network/config errors never clear" in main_check,
+    "sync_status_before_efrp": main_check.index("info = \\"Sincronización completada correctamente.\\"") < main_check.index("EFRP_SERVER_POLICY_APPLIED"),
 }
 for key, ok in checks.items():
     print("EFRP_WIRING_" + key.upper() + "=" + ("PASS" if ok else "FAIL"))
