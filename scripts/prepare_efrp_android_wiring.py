@@ -60,6 +60,17 @@ if main_marker not in main:
                                     }"""
     main = main.replace(anchor, replacement, 1)
 
+# Remove the trailing generic sync-status assignment so it cannot overwrite EFRP.
+generic_status = '''                                    lastStatus = state.status
+                                    contractStatus = state.contractStatus
+                                    serverMessage = state.message.orEmpty()
+                                    info = "Sincronización completada correctamente."
+'''
+first_status = main.find(generic_status)
+last_status = main.rfind(generic_status)
+if first_status >= 0 and last_status > first_status:
+    main = main[:last_status] + main[last_status + len(generic_status):]
+
 api_path.write_text(api, encoding="utf-8")
 main_path.write_text(main, encoding="utf-8")
 
@@ -75,6 +86,7 @@ checks = {
     "device_owner_helper": "DeviceActions.applyFrpPolicy(this@MainActivity, true, policy.accounts)" in main_check,
     "no_clear_on_error": "network/config errors never clear" in main_check,
     "sync_status_before_efrp": main_check.index('info = "Sincronización completada correctamente."') < main_check.index("EFRP_SERVER_POLICY_APPLIED"),
+    "efrp_result_not_overwritten": 'info = "Sincronización completada correctamente."' not in main_check[main_check.index("EFRP_SERVER_POLICY_APPLIED"):main_check.index("} catch (e: Exception)", main_check.index("EFRP_SERVER_POLICY_APPLIED"))],
 }
 for key, ok in checks.items():
     print("EFRP_WIRING_" + key.upper() + "=" + ("PASS" if ok else "FAIL"))
