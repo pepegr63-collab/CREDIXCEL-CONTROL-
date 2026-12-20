@@ -14,7 +14,7 @@ La cuenta administrativa confirmada por el propietario del proyecto se mantiene 
 - Requerir Device Owner y una política de aprovisionamiento compatible.
 - Construir FactoryResetProtectionPolicy con la lista explícita de IDs administrativos y enabled=true.
 - La función Android `DeviceActions.applyFrpPolicy(context, enabled, accountIds)` valida Device Owner, API 30+, IDs numéricos, lista no vacía y verifica la política mediante lectura posterior.
-- La función no se invoca automáticamente: aún falta conectar la respuesta autenticada del backend de pruebas al flujo de aprovisionamiento.
+- Tras aplicar la política, el helper envía el broadcast explícito `com.google.android.gms.auth.FRP_CONFIG_CHANGED` a `com.google.android.gms`. La función no se invoca automáticamente: aún falta conectar la respuesta autenticada del backend de pruebas al flujo de aprovisionamiento.
 - No confundir el ID de Google People API con correo electrónico ni con Android ID del dispositivo.
 - No habilitar una lista vacía, no sustituirla por cuentas del cliente y no degradar silenciosamente si el OEM no soporta la política.
 - Registrar resultado de soporte/aplicación sin exponer IDs ni correos.
