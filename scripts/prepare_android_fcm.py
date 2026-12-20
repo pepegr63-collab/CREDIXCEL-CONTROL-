@@ -43,17 +43,17 @@ if 'firebase-bom' not in app_text:
     implementation("com.google.firebase:firebase-messaging")
 }
 '''
-# Keep this EFRP candidate above the previously validated 1.4.9-r10 (code 58).
-# Never ship the old source archive's placeholder 1.0.2 / code 3 metadata.
-app_text, code_count = re.subn(r"(?m)^(\s*versionCode\s*=\s*)\d+\s*$", r"\g<1>59", app_text)
+# Keep this EFRP candidate installable over the lab device's 1.4.12-r3.
+# Never ship the source archive's placeholder metadata.
+app_text, code_count = re.subn(r"(?m)^(\s*versionCode\s*=\s*)\d+\s*$", r"\g<1>100", app_text)
 version_name_lines = [line for line in app_text.splitlines() if line.strip().startswith("versionName")]
 if len(version_name_lines) != 1:
     raise SystemExit(f"Versionado Android inesperado: versionName={len(version_name_lines)}")
-app_text = app_text.replace(version_name_lines[0], '        versionName = "1.4.9-r11"')
-if code_count != 1 or "versionCode = 59" not in app_text:
+app_text = app_text.replace(version_name_lines[0], '        versionName = "1.4.13-r1"')
+if code_count != 1 or "versionCode = 100" not in app_text:
     raise SystemExit(f"Versionado Android inesperado: versionCode={code_count}")
 if 'versionName = "1.4.9-r11"' not in app_text:
-    raise SystemExit("No se pudo fijar versionName 1.4.9-r11")
+    raise SystemExit("No se pudo fijar versionName 1.4.13-r1")
 app_gradle.write_text(app_text, encoding="utf-8")
 
 manifest = app_dir / "src/main/AndroidManifest.xml"
