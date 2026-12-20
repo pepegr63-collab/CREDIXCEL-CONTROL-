@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Wire authenticated server-delivered EFRP policy into the Android sync path."""
+from pathlib import Path
+
+base = Path("buildsrc/CREDIXCEL-Control/android/app/src/main/java/com/credixcel/control")
+api_path = base / "network/Api.kt"
+main_path = base / "MainActivity.kt"
+for path in (api_path, main_path):
+    if not path.is_file():
+        raise SystemExit("EFRP_WIRING_FAIL: falta " + str(path))
+
+api = api_path.read_text(encoding="utf-8")
+main = main_path.read_text(encoding="utf-8")
+main_marker = "EFRP_SERVER_POLICY_APPLIED"
+
+if "data class EfrpConfigRequest" not in api:
+    anchor = "@Serializable data class DeviceState"
+    if anchor not in api:
+        raise SystemExit("EFRP_WIRING_FAIL: no se encontró el modelo DeviceState")
+    models = """@Serializable data class EfrpConfigRequest(val deviceId: String, val deviceToken: String, val androidId: String)
+@Serializable data class EfrpConfigResponse(val configured: Boolean = false, val enabled: Boolean = false, val accounts: List<String> = emptyList(), val error: String? = null)
+"""
+    api = api.replace(anchor, models + anchor, 1)
+
+if "suspend fun efrpConfig(" not in api:
+    anchor = '    @POST("/api/device/sync") suspend fun sync(@Body body: Map<String,String>): DeviceState'
+    if anchor not in api:
+        raise SystemExit("EFRP_WIRING_FAIL: no se encontró el método sync de Retrofit")
+    api = api.replace(anchor, anchor + '\n    @POST("/api/device/efrp/config") suspend fun efrpConfig(@Body body: EfrpConfigRequest): EfrpConfigResponse', 1)
+
+if main_marker not in main:
+    anchor = '                                    val state = buildApi(server).sync(mapOf("deviceId" to id, "deviceToken" to token))'
+    if anchor not in main:
+        raise SystemExit("EFRP_WIRING_FAIL: no se encontró la llamada sync en MainActivity")
+    replacement = """                                    val api = buildApi(server)
+                                    val state = api.sync(mapOf("deviceId" to id, "deviceToken" to token))
+                                    // EFRP is applied only after the authenticated server endpoint confirms
+                                    // enrollment, Device Owner and the exact Android identity.
+                                    try {
+                                        val androidId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+                                            ?: error("No se pudo leer ANDROID_ID")
+                                        val policy = api.efrpConfig(EfrpConfigRequest(id, token, androidId))
+                                        if (policy.configured && policy.enabled && policy.accounts.isNotEmpty()) {
+                                            val applied = DeviceActions.applyFrpPolicy(this@MainActivity, true, policy.accounts)
+                                            info = if (applied) "EFRP_SERVER_POLICY_APPLIED: protección FRP confirmada por Android." else "Sincronización correcta; Android no pudo confirmar la política EFRP."
+                                        } else if (!policy.configured) {
+                                            info = "Sincronización correcta; EFRP no está configurado en el servidor."
+                                        }
+                                    } catch (efrpError: Exception) {
+                                        // Fail closed: network/config errors never clear or weaken an existing policy.
+                                        info = "Sincronización correcta; EFRP no aplicado: " + (efrpError.localizedMessage ?: efrpError.javaClass.simpleName)
+                                    }"""
+    main = main.replace(anchor, replacement, 1)
+
+api_path.write_text(api, encoding="utf-8")
+main_path.write_text(main, encoding="utf-8")
+
+api_check = api_path.read_text(encoding="utf-8")
+main_check = main_path.read_text(encoding="utf-8")
+checks = {
+    "request_model": "data class EfrpConfigRequest" in api_check,
+    "response_model": "data class EfrpConfigResponse" in api_check,
+    "authenticated_endpoint": '"/api/device/efrp/config"' in api_check,
+    "sync_path_call": "api.efrpConfig(" in main_check,
+    "android_id_binding": "Settings.Secure.ANDROID_ID" in main_check,
+    "policy_after_server_response": "policy.configured && policy.enabled" in main_check,
+    "device_owner_helper": "DeviceActions.applyFrpPolicy(this@MainActivity, true, policy.accounts)" in main_check,
+    "no_clear_on_error": "network/config errors never clear" in main_check,
+}
+for key, ok in checks.items():
+    print("EFRP_WIRING_" + key.upper() + "=" + ("PASS" if ok else "FAIL"))
+if not all(checks.values()):
+    raise SystemExit("EFRP_WIRING_FAIL: validación de integración incompleta")
+print("EFRP_WIRING_RESULT=PASS")
