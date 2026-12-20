@@ -67,7 +67,7 @@ jobs:
       - name: Inspeccionar puntos de integración EFRP Android
         run: python3 scripts/inspect_efrp_android_wiring.py
 
-      - name: Preparar firma
+      - name: Inspección completa de fuentes Android EFRP (solo lectura)\n        run: python3 scripts/dump_efrp_android_sources.py\n\n      - name: Preparar firma
         shell: bash
         run: |
           set -euo pipefail
