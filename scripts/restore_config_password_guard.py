@@ -164,7 +164,7 @@ ui_block = '''                    if (hasCredentials) {
                     }
 
 '''
-if "showConfigPasswordDialog" not in main:
+if "title = { Text(\"Acceso administrativo\") }" not in main:
     main = insert_once(main, ui_marker, ui_block, "status UI")
 
 # Enrolment is allowed for a fresh device; on an enrolled device it requires admin unlock.
