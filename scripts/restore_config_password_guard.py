@@ -44,6 +44,17 @@ if '"/api/device/config/verify"' not in api:
     )
 
 # Keep access ephemeral: every app launch starts locked; no password is stored locally.
+# Keep the request model import explicit; Api.kt and MainActivity.kt are separate packages.
+if "import com.credixcel.control.network.ConfigPasswordVerifyRequest" not in main:
+    import_anchor = "import com.credixcel.control.network.EfrpConfigRequest"
+    if import_anchor not in main:
+        raise SystemExit("CONFIG_GUARD_FAIL: no se encontró el import EfrpConfigRequest")
+    main = main.replace(
+        import_anchor,
+        import_anchor + "\\nimport com.credixcel.control.network.ConfigPasswordVerifyRequest",
+        1
+    )
+
 if "var configUnlocked by remember" not in main:
     state_anchor = '        var hasCredentials by remember { mutableStateOf(!prefs.deviceId.isNullOrBlank() && !prefs.token.isNullOrBlank()) }\n'
     state_addition = '''        var configUnlocked by remember { mutableStateOf(false) }
