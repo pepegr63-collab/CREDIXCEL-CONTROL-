@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit the EFRP helper in the Android sources extracted by android.yml."""
+"""Replace and audit the EFRP helper in the extracted Android sources."""
 from pathlib import Path
 import re
 
@@ -12,14 +12,17 @@ if target is None:
     raise SystemExit("No se encontró DeviceActions.kt en las fuentes Android extraídas.")
 
 source = target.read_text(encoding="utf-8")
-match = re.search(r"\bfun\s+applyFrpPolicy\s*\(\s*context\s*:\s*Context", source)
+pattern = re.compile(
+    r"(?m)^([ \t]*)fun\s+applyFrpPolicy\s*\(\s*context\s*:\s*Context"
+)
+match = pattern.search(source)
 if not match:
-    raise SystemExit("EFRP audit: no se encontró applyFrpPolicy en el código fuente extraído.")
+    raise SystemExit("EFRP: no se encontró applyFrpPolicy en el código fuente extraído.")
 
-start = source.rfind("\n", 0, match.start()) + 1
+start = match.start()
 brace_start = source.find("{", match.end())
 if brace_start < 0:
-    raise SystemExit("EFRP audit: declaration found but function body is missing.")
+    raise SystemExit("EFRP: la función no tiene cuerpo.")
 
 depth = 0
 in_string = False
@@ -30,7 +33,7 @@ for i in range(brace_start, len(source)):
     if in_string:
         if escaped:
             escaped = False
-        elif ch == "\\":
+        elif ch == "\\\\":
             escaped = True
         elif ch == '"':
             in_string = False
@@ -44,28 +47,78 @@ for i in range(brace_start, len(source)):
         if depth == 0:
             end = i + 1
             break
-
 if end is None:
-    raise SystemExit("EFRP audit: function braces are unbalanced.")
+    raise SystemExit("EFRP: llaves desbalanceadas en applyFrpPolicy.")
 
-function = source[start:end]
-print("EFRP_AUDIT_BEGIN")
-print(function)
-print("EFRP_AUDIT_END")
+indent = match.group(1)
+replacement = '''{indent}fun applyFrpPolicy(context: Context, enabled: Boolean, accountIds: List<String>): Boolean {{
+{indent}    if (!isDeviceOwner(context) || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+{indent}    val normalizedAccounts = accountIds.map {{ it.trim() }}.filter {{ it.isNotEmpty() }}.distinct()
+{indent}    if (enabled && (normalizedAccounts.isEmpty() || normalizedAccounts.any {{ !it.matches(Regex("[0-9]{{10,30}}")) }})) return false
+{indent}    val expectedAccounts = if (enabled) normalizedAccounts.toSet() else emptySet()
+{indent}    return try {{
+{indent}        val policy = FactoryResetProtectionPolicy.Builder()
+{indent}            .setFactoryResetProtectionEnabled(enabled)
+{indent}            .setFactoryResetProtectionAccounts(expectedAccounts.toList())
+{indent}            .build()
+{indent}        val manager = dpm(context)
+{indent}        manager.setFactoryResetProtectionPolicy(admin(context), policy)
+{indent}        context.sendBroadcast(Intent("com.google.android.gms.auth.FRP_CONFIG_CHANGED").apply {{
+{indent}            setPackage("com.google.android.gms")
+{indent}        }})
+{indent}        val applied = manager.getFactoryResetProtectionPolicy(admin(context)) ?: return false
+{indent}        applied.isFactoryResetProtectionEnabled() == enabled &&
+{indent}            applied.getFactoryResetProtectionAccounts().toSet() == expectedAccounts
+{indent}    }} catch (_: UnsupportedOperationException) {{
+{indent}        false
+{indent}    }} catch (_: SecurityException) {{
+{indent}        false
+{indent}    }} catch (_: RuntimeException) {{
+{indent}        false
+{indent}    }}
+{indent}}}'''.format(indent=indent)
 
+updated = source[:start] + replacement + source[end:]
+target.write_text(updated, encoding="utf-8")
+
+# Re-read the written source and verify the actual replacement.
+verified = target.read_text(encoding="utf-8")
+check = pattern.search(verified)
+if not check:
+    raise SystemExit("EFRP: no se pudo verificar la función reemplazada.")
+body_start = verified.find("{", check.end())
+d = 0
+body_end = None
+for i in range(body_start, len(verified)):
+    if verified[i] == "{":
+        d += 1
+    elif verified[i] == "}":
+        d -= 1
+        if d == 0:
+            body_end = i + 1
+            break
+if body_end is None:
+    raise SystemExit("EFRP: cuerpo reemplazado con llaves desbalanceadas.")
+function = verified[check.start():body_end]
 required = [
-    "Build.VERSION_CODES.R",
     "isDeviceOwner(context)",
-    "FactoryResetProtectionPolicy.Builder()",
+    "Build.VERSION_CODES.R",
+    "normalizedAccounts.isEmpty()",
+    'Regex("[0-9]{10,30}")',
+    "setFactoryResetProtectionEnabled(enabled)",
     "setFactoryResetProtectionAccounts",
-    "setFactoryResetProtectionEnabled(true)",
     "setFactoryResetProtectionPolicy",
     "getFactoryResetProtectionPolicy",
+    "isFactoryResetProtectionEnabled() == enabled",
+    "getFactoryResetProtectionAccounts().toSet() == expectedAccounts",
     "FRP_CONFIG_CHANGED",
 ]
 missing = [token for token in required if token not in function]
+print("EFRP_SOURCE=" + str(target))
+print("EFRP_AUDIT_BEGIN")
+print(function)
+print("EFRP_AUDIT_END")
 if missing:
     print("EFRP_AUDIT_MISSING=" + ",".join(missing))
-    raise SystemExit("EFRP helper exists but does not meet the expected implementation checks.")
-
+    raise SystemExit("EFRP: la función reemplazada no superó la verificación.")
 print("EFRP_AUDIT_CHECKS=PASS")
