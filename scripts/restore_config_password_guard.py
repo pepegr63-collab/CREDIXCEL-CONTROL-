@@ -135,7 +135,7 @@ ui_block = '''                    if (hasCredentials) {
                                             try {
                                                 val id = deviceId ?: prefs.deviceId ?: error("Falta el ID del equipo.")
                                                 val token = prefs.token ?: error("Falta la credencial del equipo.")
-                                                val result = buildApi(server).verifyConfigPassword(
+                                                val result = buildApi(prefs.serverUrl).verifyConfigPassword(
                                                     ConfigPasswordVerifyRequest(id, token, enteredConfigPassword)
                                                 )
                                                 if (!result.valid) error("El servidor no autorizó el acceso.")
