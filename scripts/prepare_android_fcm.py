@@ -49,10 +49,10 @@ app_text, code_count = re.subn(r"(?m)^(\s*versionCode\s*=\s*)\d+\s*$", r"\g<1>10
 version_name_lines = [line for line in app_text.splitlines() if line.strip().startswith("versionName")]
 if len(version_name_lines) != 1:
     raise SystemExit(f"Versionado Android inesperado: versionName={len(version_name_lines)}")
-app_text = app_text.replace(version_name_lines[0], '        versionName = "1.4.13-r1"')
-if code_count != 1 or "versionCode = 100" not in app_text:
+app_text = app_text.replace(version_name_lines[0], '        versionName = "1.4.13-r2"')
+if code_count != 1 or "versionCode = 101" not in app_text:
     raise SystemExit(f"Versionado Android inesperado: versionCode={code_count}")
-if 'versionName = "1.4.13-r1"' not in app_text:
+if 'versionName = "1.4.13-r2"' not in app_text:
     raise SystemExit("No se pudo fijar versionName 1.4.13-r1")
 app_gradle.write_text(app_text, encoding="utf-8")
 
