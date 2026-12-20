@@ -104,7 +104,7 @@ while i < len(verified):
     ch = verified[i]
     nxt = verified[i + 1] if i + 1 < len(verified) else ""
     if state == "line_comment":
-        if ch == "\\n":
+        if ch == "\n":
             state = "code"
     elif state == "block_comment":
         if ch == "*" and nxt == "/":
@@ -113,14 +113,14 @@ while i < len(verified):
     elif state == "string":
         if escaped:
             escaped = False
-        elif ch == "\\\\":
+        elif ch == "\\":
             escaped = True
         elif ch == '"':
             state = "code"
     elif state == "char":
         if escaped:
             escaped = False
-        elif ch == "\\\\":
+        elif ch == "\\":
             escaped = True
         elif ch == "'":
             state = "code"
