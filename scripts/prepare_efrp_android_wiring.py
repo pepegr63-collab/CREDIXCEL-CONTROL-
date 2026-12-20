@@ -11,6 +11,8 @@ for path in (api_path, main_path):
 
 api = api_path.read_text(encoding="utf-8")
 main = main_path.read_text(encoding="utf-8")
+if "import com.credixcel.control.network.EfrpConfigRequest" not in main:
+    main = main.replace("import com.credixcel.control.network.EnrollRequest", "import com.credixcel.control.network.EnrollRequest\\nimport com.credixcel.control.network.EfrpConfigRequest", 1)
 main_marker = "EFRP_SERVER_POLICY_APPLIED"
 
 if "data class EfrpConfigRequest" not in api:
