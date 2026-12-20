@@ -86,17 +86,64 @@ verified = target.read_text(encoding="utf-8")
 check = pattern.search(verified)
 if not check:
     raise SystemExit("EFRP: no se pudo verificar la función reemplazada.")
-body_start = verified.find("{", check.end())
-d = 0
+
+# Locate the Kotlin body while ignoring braces inside strings and comments.
+signature_end = verified.find(")", check.end())
+if signature_end < 0:
+    raise SystemExit("EFRP: firma incompleta en applyFrpPolicy.")
+body_start = verified.find("{", signature_end)
+if body_start < 0:
+    raise SystemExit("EFRP: no se encontró el inicio del cuerpo.")
+
+depth = 0
+state = "code"
+escaped = False
 body_end = None
-for i in range(body_start, len(verified)):
-    if verified[i] == "{":
-        d += 1
-    elif verified[i] == "}":
-        d -= 1
-        if d == 0:
-            body_end = i + 1
-            break
+i = body_start
+while i < len(verified):
+    ch = verified[i]
+    nxt = verified[i + 1] if i + 1 < len(verified) else ""
+    if state == "line_comment":
+        if ch == "\\n":
+            state = "code"
+    elif state == "block_comment":
+        if ch == "*" and nxt == "/":
+            state = "code"
+            i += 1
+    elif state == "string":
+        if escaped:
+            escaped = False
+        elif ch == "\\\\":
+            escaped = True
+        elif ch == '"':
+            state = "code"
+    elif state == "char":
+        if escaped:
+            escaped = False
+        elif ch == "\\\\":
+            escaped = True
+        elif ch == "'":
+            state = "code"
+    else:
+        if ch == "/" and nxt == "/":
+            state = "line_comment"
+            i += 1
+        elif ch == "/" and nxt == "*":
+            state = "block_comment"
+            i += 1
+        elif ch == '"':
+            state = "string"
+        elif ch == "'":
+            state = "char"
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                body_end = i + 1
+                break
+    i += 1
+
 if body_end is None:
     raise SystemExit("EFRP: cuerpo reemplazado con llaves desbalanceadas.")
 function = verified[check.start():body_end]
@@ -115,6 +162,7 @@ required = [
 ]
 missing = [token for token in required if token not in function]
 print("EFRP_SOURCE=" + str(target))
+print("EFRP_AUDIT_FUNCTION_CHARS=" + str(len(function)))
 print("EFRP_AUDIT_BEGIN")
 print(function)
 print("EFRP_AUDIT_END")
