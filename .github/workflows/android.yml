@@ -10,6 +10,7 @@ on:
       - "scripts/prepare_android_fcm.py"
       - "scripts/prepare_efrp_android.py"
       - "scripts/inspect_efrp_android_wiring.py"
+      - "scripts/dump_efrp_android_sources.py"
       - "CREDIXCEL-Control-fixed7-sin-bloqueos.zip"
   push:
     paths:
