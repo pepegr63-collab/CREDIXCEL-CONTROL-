@@ -30,6 +30,9 @@ jobs:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
+      - name: Validar sintaxis del backend EFRP
+        run: node --check server.js
+
       - name: Instalar Java
         uses: actions/setup-java@v4
         with:
