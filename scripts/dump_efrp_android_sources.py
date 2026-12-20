@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Emit complete, bounded Android integration source files for the EFRP wiring review."""
 from pathlib import Path
+import base64
 
 root = Path("buildsrc/CREDIXCEL-Control/android/app/src/main")
 if not root.exists():
@@ -23,6 +24,11 @@ for path in found:
         raise SystemExit("EFRP_SOURCE_DUMP=FAIL: archivo demasiado grande: " + path.name)
     print(content)
     print("=== EFRP_SOURCE_END:" + path.name + " ===")
+    encoded = base64.b64encode(content.encode("utf-8")).decode("ascii")
+    print("=== EFRP_SOURCE_BASE64_BEGIN:" + path.name + " ===")
+    for offset in range(0, len(encoded), 76):
+        print(encoded[offset:offset + 76])
+    print("=== EFRP_SOURCE_BASE64_END:" + path.name + " ===")
 
 missing = wanted - {p.name for p in found}
 if missing:
