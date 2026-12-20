@@ -2,6 +2,14 @@ name: Compilar CREDIXCEL Control
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - "feature/offline-unlock-six-digit-r8"
+    paths:
+      - ".github/workflows/android.yml"
+      - "scripts/prepare_android_fcm.py"
+      - "scripts/prepare_efrp_android.py"
+      - "CREDIXCEL-Control-fixed7-sin-bloqueos.zip"
   push:
     paths:
       - ".github/workflows/android.yml"
