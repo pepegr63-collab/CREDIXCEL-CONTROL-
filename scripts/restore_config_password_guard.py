@@ -196,7 +196,7 @@ checks = {
     "enrollment_code_locked": 'label = { Text("Código de enrolamiento") }' in main and main.count("enabled = !hasCredentials || configUnlocked") >= 2,
     "manual_sync_locked": "enabled = hasCredentials && !busy && configUnlocked" in main,
     "password_dialog": "showConfigPasswordDialog" in main and "enteredConfigPassword" in main,
-    "server_password_verification": "verifyConfigPassword" in api and "buildApi(server).verifyConfigPassword" in main,
+    "server_password_verification": "verifyConfigPassword" in api and "buildApi(prefs.serverUrl).verifyConfigPassword" in main,
     "password_not_persisted": "putString(\"config_password\"" not in main and "prefs.configPassword" not in main,
     "efrp_preserved": "api.efrpConfig(EfrpConfigRequest(id, token, androidId))" in main and '"/api/device/efrp/config"' in api,
 }
