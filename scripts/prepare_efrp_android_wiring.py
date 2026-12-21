@@ -101,7 +101,7 @@ if "import android.content.pm.PackageManager" not in main:
     main = main.replace("import android.content.ComponentName", "import android.content.ComponentName\\nimport android.content.pm.PackageManager", 1)
 
 # Restore a dedicated launcher alias: hide only the app-drawer icon after enrollment.
-manifest_path = base.parents[2] / "AndroidManifest.xml"
+manifest_path = base.parents[3] / "AndroidManifest.xml"
 if not manifest_path.is_file():
     raise SystemExit("EFRP_WIRING_FAIL: no se encontró AndroidManifest.xml")
 import xml.etree.ElementTree as ET
