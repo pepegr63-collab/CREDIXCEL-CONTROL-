@@ -101,7 +101,7 @@ if "import android.content.pm.PackageManager" not in main:
     main = main.replace("import android.content.ComponentName", "import android.content.ComponentName\\nimport android.content.pm.PackageManager", 1)
 
 # Restore a dedicated launcher alias: hide only the app-drawer icon after enrollment.
-manifest_path = base.parent.parent / "AndroidManifest.xml"
+manifest_path = base.parents[2] / "AndroidManifest.xml"
 if not manifest_path.is_file():
     raise SystemExit("EFRP_WIRING_FAIL: no se encontró AndroidManifest.xml")
 import xml.etree.ElementTree as ET
@@ -111,6 +111,14 @@ app = tree.getroot().find("application")
 if app is None:
     raise SystemExit("EFRP_WIRING_FAIL: manifest sin application")
 android_ns = "{http://schemas.android.com/apk/res/android}"
+main_activity = next((x for x in app.findall("activity") if x.get(android_ns + "name") in (".MainActivity", "com.credixcel.control.MainActivity")), None)
+if main_activity is None:
+    raise SystemExit("EFRP_WIRING_FAIL: no se encontró MainActivity en manifest")
+for intent_filter in list(main_activity.findall("intent-filter")):
+    actions = {x.get(android_ns + "name") for x in intent_filter.findall("action")}
+    categories = {x.get(android_ns + "name") for x in intent_filter.findall("category")}
+    if "android.intent.action.MAIN" in actions and "android.intent.category.LAUNCHER" in categories:
+        main_activity.remove(intent_filter)
 launcher = next((x for x in app.findall("activity-alias") if x.get(android_ns + "name") == ".LauncherAlias"), None)
 if launcher is None:
     launcher = ET.SubElement(app, "activity-alias", {android_ns + "name": ".LauncherAlias", android_ns + "targetActivity": ".MainActivity", android_ns + "enabled": "true", android_ns + "exported": "true"})
