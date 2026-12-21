@@ -96,10 +96,25 @@ if "EFRP_ENROLLMENT_POLICY_APPLIED" not in main:
 # Manual sync is an operational action, not a configuration-edit action.
 main = main.replace("enabled = hasCredentials && !busy && configUnlocked,", "enabled = hasCredentials && !busy,", 1)
 if "import android.content.ComponentName" not in main:
-    main = main.replace("import android.content.Intent", "import android.content.Intent\\nimport android.content.ComponentName", 1)
+    main = main.replace("import android.content.Intent", "import android.content.Intent\nimport android.content.ComponentName", 1)
 if "import android.content.pm.PackageManager" not in main:
-    main = main.replace("import android.content.ComponentName", "import android.content.ComponentName\\nimport android.content.pm.PackageManager", 1)
+    main = main.replace("import android.content.ComponentName", "import android.content.ComponentName\nimport android.content.pm.PackageManager", 1)
 
+# Existing enrolled installs also hide the alias on next app start.
+startup_anchor = "        val prefs = Prefs(this)"
+if "EFRP_HIDE_EXISTING_ENROLLMENT" not in main:
+    if startup_anchor not in main:
+        raise SystemExit("EFRP_WIRING_FAIL: no se encontró inicialización de Prefs")
+    main = main.replace(startup_anchor, startup_anchor + """
+        // EFRP_HIDE_EXISTING_ENROLLMENT: keep the package and Settings entry available.
+        if (!prefs.deviceId.isNullOrBlank() && !prefs.token.isNullOrBlank()) {
+            packageManager.setComponentEnabledSetting(
+                ComponentName(packageName, "$packageName.LauncherAlias"),
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP
+            )
+        }
+""", 1)
 # Restore a dedicated launcher alias: hide only the app-drawer icon after enrollment.
 manifest_path = base.parents[3] / "AndroidManifest.xml"
 if not manifest_path.is_file():
