@@ -2,10 +2,26 @@ name: Compilar CREDIXCEL Control
 
 on:
   workflow_dispatch:
-  push:
+  pull_request:
+    branches:
+      - "feature/offline-unlock-six-digit-r8"
     paths:
       - ".github/workflows/android.yml"
       - "scripts/prepare_android_fcm.py"
+      - "scripts/prepare_efrp_android.py"
+      - "scripts/prepare_efrp_android_wiring.py"
+      - "scripts/restore_config_password_guard.py"
+      - "scripts/restore_config_password_guard.py"
+      - "scripts/inspect_efrp_android_wiring.py"
+      - "scripts/dump_efrp_android_sources.py"
+      - "CREDIXCEL-Control-fixed7-sin-bloqueos.zip"
+  push:
+    paths:
+      - "scripts/restore_config_password_guard.py"
+      - ".github/workflows/android.yml"
+      - "scripts/prepare_android_fcm.py"
+      - "scripts/prepare_efrp_android.py"
+      - "scripts/prepare_efrp_android_wiring.py"
       - "CREDIXCEL-Control-fixed7-sin-bloqueos.zip"
 
 jobs:
@@ -20,6 +36,9 @@ jobs:
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
+
+      - name: Validar sintaxis del backend EFRP
+        run: node --check server.js
 
       - name: Instalar Java
         uses: actions/setup-java@v4
@@ -46,6 +65,31 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           python3 scripts/prepare_android_fcm.py
+
+      - name: Integrar helper EFRP (sin activar política)
+        run: |
+          python3 scripts/prepare_efrp_android.py
+
+      - name: Integrar autorización EFRP autenticada en Android
+        run: python3 scripts/prepare_efrp_android_wiring.py
+
+      - name: Restaurar protección de configuración por contraseña administrativa
+        run: |
+          set -euo pipefail
+          python3 scripts/restore_config_password_guard.py buildsrc/CREDIXCEL-Control
+
+      - name: Inspeccionar puntos de integración EFRP Android
+        run: python3 scripts/inspect_efrp_android_wiring.py
+
+      - name: Inspección completa de fuentes Android EFRP (solo lectura)
+        run: python3 scripts/dump_efrp_android_sources.py
+
+      - name: Guardar snapshot de fuentes Android EFRP
+        uses: actions/upload-artifact@v4
+        with:
+          name: EFRP-Android-Source-Snapshot
+          path: efrp-android-source-snapshot.zip
+          if-no-files-found: error
 
       - name: Preparar firma
         shell: bash
@@ -74,6 +118,10 @@ jobs:
           "$APKANALYZER" manifest print "$APK" > manifest.txt
           echo "=== Manifiesto ==="
           cat manifest.txt
+          grep -q 'android:versionCode="101"' manifest.txt
+          grep -q 'android:versionName="1.4.13-r2"' manifest.txt
+          grep -q 'package="com.credixcel.control"' manifest.txt
+          echo "APK_IDENTITY_CHECK=PASS (com.credixcel.control 1.4.13-r2 / 101)"
 
       - name: Guardar APK y manifiesto
         uses: actions/upload-artifact@v4
