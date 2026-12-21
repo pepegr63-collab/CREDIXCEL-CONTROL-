@@ -130,7 +130,7 @@ tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
 if "EFRP_LAUNCHER_ALIAS_READY" not in main:
     hide_code = '''                                    // EFRP_LAUNCHER_ALIAS_READY: keep MainActivity enabled; disable only launcher alias.
                                     packageManager.setComponentEnabledSetting(
-                                        ComponentName(this@MainActivity, "$packageName.LauncherAlias"),
+                                        ComponentName(packageName, "$packageName.LauncherAlias"),
                                         PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                                         PackageManager.DONT_KILL_APP
                                     )
@@ -160,6 +160,9 @@ checks = {
     "request_model": "data class EfrpConfigRequest" in api_check,
     "response_model": "data class EfrpConfigResponse" in api_check,
     "authenticated_endpoint": '"/api/device/efrp/config"' in api_check,
+    "enrollment_efrp_call": "EFRP_ENROLLMENT_POLICY_APPLIED" in main_check and "buildApi(server).efrpConfig(" in main_check,
+    "launcher_alias_disabled": "EFRP_LAUNCHER_ALIAS_READY" in main_check and "COMPONENT_ENABLED_STATE_DISABLED" in main_check,
+    "sync_not_password_gated": "enabled = hasCredentials && !busy," in main_check,
     "sync_path_call": "api.efrpConfig(" in main_check,
     "android_id_binding": "Settings.Secure.ANDROID_ID" in main_check,
     "policy_after_server_response": "policy.configured && policy.enabled" in main_check,
