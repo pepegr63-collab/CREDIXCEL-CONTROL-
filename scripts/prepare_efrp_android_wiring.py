@@ -60,6 +60,78 @@ if main_marker not in main:
                                     }"""
     main = main.replace(anchor, replacement, 1)
 
+# Apply EFRP immediately after successful enrollment; this does not unlock protected settings.
+enroll_anchor = '''                                    FcmTokenRegistrar.register(this@MainActivity, prefs)
+                                    deviceId = response.deviceId
+                                    hasCredentials = true
+                                    lastStatus = response.status
+                                    contractStatus = "Consultar al sincronizar"
+                                    serverMessage = response.message
+                                    info = "Enrolamiento completado. Ya puedes sincronizar el estado del panel."'''
+if "EFRP_ENROLLMENT_POLICY_APPLIED" not in main:
+    if enroll_anchor not in main:
+        raise SystemExit("EFRP_WIRING_FAIL: no se encontró el bloque exacto de enrolamiento")
+    enroll_replacement = '''                                    FcmTokenRegistrar.register(this@MainActivity, prefs)
+                                    deviceId = response.deviceId
+                                    hasCredentials = true
+                                    lastStatus = response.status
+                                    contractStatus = "Consultar al sincronizar"
+                                    serverMessage = response.message
+                                    // EFRP_ENROLLMENT_POLICY_APPLIED: independent of config editor password.
+                                    try {
+                                        val androidId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+                                            ?: error("No se pudo leer ANDROID_ID")
+                                        val policy = buildApi(server).efrpConfig(EfrpConfigRequest(response.deviceId, response.deviceToken, androidId))
+                                        if (policy.configured && policy.enabled && policy.accounts.isNotEmpty()) {
+                                            val applied = DeviceActions.applyFrpPolicy(this@MainActivity, true, policy.accounts)
+                                            info = if (applied) "Enrolamiento completado. EFRP confirmada por Android." else "Enrolamiento completado; Android no confirmó la política EFRP."
+                                        } else {
+                                            info = "Enrolamiento completado; EFRP no está habilitada en el servidor de pruebas."
+                                        }
+                                    } catch (efrpError: Exception) {
+                                        info = "Enrolamiento completado; EFRP no aplicada: " + (efrpError.localizedMessage ?: efrpError.javaClass.simpleName)
+                                    }'''
+    main = main.replace(enroll_anchor, enroll_replacement, 1)
+
+# Manual sync is an operational action, not a configuration-edit action.
+main = main.replace("enabled = hasCredentials && !busy && configUnlocked,", "enabled = hasCredentials && !busy,", 1)
+if "import android.content.ComponentName" not in main:
+    main = main.replace("import android.content.Intent", "import android.content.Intent\\nimport android.content.ComponentName", 1)
+if "import android.content.pm.PackageManager" not in main:
+    main = main.replace("import android.content.ComponentName", "import android.content.ComponentName\\nimport android.content.pm.PackageManager", 1)
+
+# Restore a dedicated launcher alias: hide only the app-drawer icon after enrollment.
+manifest_path = base.parent.parent / "AndroidManifest.xml"
+if not manifest_path.is_file():
+    raise SystemExit("EFRP_WIRING_FAIL: no se encontró AndroidManifest.xml")
+import xml.etree.ElementTree as ET
+ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+tree = ET.parse(manifest_path)
+app = tree.getroot().find("application")
+if app is None:
+    raise SystemExit("EFRP_WIRING_FAIL: manifest sin application")
+android_ns = "{http://schemas.android.com/apk/res/android}"
+launcher = next((x for x in app.findall("activity-alias") if x.get(android_ns + "name") == ".LauncherAlias"), None)
+if launcher is None:
+    launcher = ET.SubElement(app, "activity-alias", {android_ns + "name": ".LauncherAlias", android_ns + "targetActivity": ".MainActivity", android_ns + "enabled": "true", android_ns + "exported": "true"})
+if not any("android.intent.category.LAUNCHER" in [x.get(android_ns + "name") for x in f.findall("category")] for f in launcher.findall("intent-filter")):
+    intent = ET.SubElement(launcher, "intent-filter")
+    ET.SubElement(intent, "action", {android_ns + "name": "android.intent.action.MAIN"})
+    ET.SubElement(intent, "category", {android_ns + "name": "android.intent.category.LAUNCHER"})
+tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+if "EFRP_LAUNCHER_ALIAS_READY" not in main:
+    hide_code = '''                                    // EFRP_LAUNCHER_ALIAS_READY: keep MainActivity enabled; disable only launcher alias.
+                                    packageManager.setComponentEnabledSetting(
+                                        ComponentName(this@MainActivity, "$packageName.LauncherAlias"),
+                                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                                        PackageManager.DONT_KILL_APP
+                                    )
+'''
+    if enroll_replacement not in main:
+        raise SystemExit("EFRP_WIRING_FAIL: no se pudo insertar ocultamiento de launcher")
+    main = main.replace(enroll_replacement, enroll_replacement + "\\n" + hide_code.rstrip(), 1)
+main_path.write_text(main, encoding="utf-8")
+
 # Remove the trailing generic sync-status assignment so it cannot overwrite EFRP.
 generic_status = '''                                    lastStatus = state.status
                                     contractStatus = state.contractStatus
