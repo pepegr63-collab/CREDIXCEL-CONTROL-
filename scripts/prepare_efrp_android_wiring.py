@@ -152,7 +152,7 @@ if "EFRP_LAUNCHER_ALIAS_READY" not in main:
 '''
     if enroll_replacement not in main:
         raise SystemExit("EFRP_WIRING_FAIL: no se pudo insertar ocultamiento de launcher")
-    main = main.replace(enroll_replacement, enroll_replacement + "\\n" + hide_code.rstrip(), 1)
+    main = main.replace(enroll_replacement, enroll_replacement + "\n" + hide_code.rstrip(), 1)
 main_path.write_text(main, encoding="utf-8")
 
 # Remove the trailing generic sync-status assignment so it cannot overwrite EFRP.
