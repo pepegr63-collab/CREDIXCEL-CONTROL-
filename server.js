@@ -161,6 +161,8 @@ async function initDb() {
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS fcm_token TEXT;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_complete BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_owner_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_complete BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_owner_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_completed_at TEXT;
 
     CREATE TABLE IF NOT EXISTS device_commands (
@@ -365,6 +367,50 @@ app.post('/api/device/commands/ack', async (req, res, next) => {
       await audit('DEVICE_COMMAND_FAILED', 'device', deviceId, safeResult);
     }
     res.json({ acknowledged: true, status: finalStatus });
+  } catch (e) { next(e); }
+});
+
+// EFRP allowlist is supplied only by protected server environment configuration.
+app.post('/api/device/efrp/config', async (req, res, next) => {
+  try {
+    const { deviceId, deviceToken, androidId } = req.body || {};
+    if (!deviceId || !deviceToken || !androidId) {
+      return res.status(400).json({ error: 'Faltan credenciales del dispositivo.' });
+    }
+
+    const found = await pool.query(
+      `SELECT id, android_id, enrollment_complete, device_owner_confirmed
+       FROM devices WHERE id=$1 AND device_token=$2 LIMIT 1`,
+      [deviceId, deviceToken]
+    );
+    const device = found.rows[0];
+    if (!device) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
+    if (!device.enrollment_complete || !device.device_owner_confirmed) {
+      return res.status(409).json({ error: 'Se requiere enrolamiento completo y Device Owner confirmado.' });
+    }
+    if (!device.android_id || String(androidId).trim() !== String(device.android_id).trim()) {
+      return res.status(403).json({ error: 'La identidad Android no coincide con el equipo enrolado.' });
+    }
+
+    const raw = String(process.env.EFRP_ALLOWED_ACCOUNT_IDS || '').trim();
+    if (!raw) {
+      res.set('Cache-Control', 'no-store');
+      return res.status(503).json({ configured: false, enabled: false, accounts: [],
+        error: 'La lista administrativa EFRP no está configurada en el servidor.' });
+    }
+    const accounts = [...new Set(raw.split(',').map(value => value.trim()).filter(Boolean))];
+    if (accounts.length < 1 || accounts.length > 10 ||
+        accounts.some(value => !/^[0-9]{10,30}$/.test(value))) {
+      console.error('EFRP configuration rejected: invalid protected account list.');
+      res.set('Cache-Control', 'no-store');
+      return res.status(503).json({ configured: false, enabled: false, accounts: [],
+        error: 'La configuración administrativa EFRP del servidor no es válida.' });
+    }
+
+    await audit('DEVICE_EFRP_CONFIG_DELIVERED', 'device', device.id,
+      'Lista administrativa EFRP entregada a dispositivo enrolado; identificadores omitidos');
+    res.set('Cache-Control', 'no-store');
+    res.json({ configured: true, enabled: true, accounts });
   } catch (e) { next(e); }
 });
 
