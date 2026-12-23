@@ -1,0 +1,28 @@
+name: Validar endpoint EFRP del servidor
+
+on:
+  push:
+    branches:
+      - integration/efrp-server-endpoint-r1
+    paths:
+      - "server.js"
+      - ".github/workflows/efrp-server-validation.yml"
+  pull_request:
+    branches:
+      - integration/1.4.5-production-panel-live
+    paths:
+      - "server.js"
+      - ".github/workflows/efrp-server-validation.yml"
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Validate backend JavaScript syntax
+        run: node --check server.js
