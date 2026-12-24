@@ -57,6 +57,16 @@ fcm = fcm.replace(
     "            connection.responseCode in 200..299\n        } catch (_: Exception) {\n            false\n        } finally {",
     1
 )
+# Kotlin requires every branch of the Boolean-returning try expression to return a Boolean.
+# Keep this explicit fallback even if the response-code replacement above changes.
+fcm = fcm.replace(
+    "// Token registration is retried the next time the app starts.",
+    "// Token registration is retried the next time the app starts.\n            false",
+    1
+)
+if "catch (_: Exception) {\n            // Token registration is retried the next time the app starts.\n            false" not in fcm:
+    raise SystemExit("EFRP_ENROLLMENT_FAIL: FCM exception path does not return false")
+
 if "private fun postToken(context: Context, prefs: Prefs, fcmToken: String): Boolean" not in fcm:
     raise SystemExit("EFRP_ENROLLMENT_FAIL: FCM postToken not converted to Boolean")
 
