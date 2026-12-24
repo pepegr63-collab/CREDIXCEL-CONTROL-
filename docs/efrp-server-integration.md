@@ -13,7 +13,9 @@ Reglas aplicadas por el endpoint:
 - Cada identificador debe contener entre 10 y 30 dígitos.
 - No se incluyen identificadores en los registros de auditoría.
 - La respuesta usa `Cache-Control: no-store`.
-- La ruta valida el par `deviceId/deviceToken`, enrolamiento completo, Device Owner confirmado y coincidencia exacta de `androidId`.
+- La ruta valida el par `deviceId/deviceToken`, enrolamiento completo, Device Owner confirmado y coincidencia exacta de `androidId`. Todas las respuestas de esta ruta usan `Cache-Control: no-store`.
+
+**Límite de confianza:** `device_owner_confirmed` se establece durante `/api/device/enrollment/complete` a partir de las comprobaciones comunicadas por la app Android (`deviceOwner=true` y `adminActive=true`). El servidor valida el token enrolado y conserva esa confirmación, pero no puede inspeccionar directamente el estado Device Owner del sistema operativo. La confirmación Android debe proceder de una comprobación local real mediante `DevicePolicyManager`; no debe tratarse como una atestación criptográfica independiente.
 
 No guardar valores reales de cuentas en el repositorio, APK, documentación ni logs. Configurar el valor únicamente como variable protegida del servicio Render.
 
