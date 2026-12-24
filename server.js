@@ -370,6 +370,8 @@ app.post('/api/device/commands/ack', async (req, res, next) => {
 
 // EFRP allowlist is supplied only by protected server environment configuration.
 app.post('/api/device/efrp/config', async (req, res, next) => {
+  // EFRP account identifiers are sensitive configuration; never cache any route response.
+  res.set('Cache-Control', 'no-store');
   try {
     const { deviceId, deviceToken, androidId } = req.body || {};
     if (!deviceId || !deviceToken || !androidId) {
