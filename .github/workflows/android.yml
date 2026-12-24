@@ -5,11 +5,13 @@ on:
   pull_request:
     branches:
       - "feature/offline-unlock-six-digit-r8"
+      - "feature/efrp-admin-account-r2"
     paths:
       - ".github/workflows/android.yml"
       - "scripts/prepare_android_fcm.py"
       - "scripts/prepare_efrp_android.py"
       - "scripts/prepare_efrp_android_wiring.py"
+      - "scripts/prepare_efrp_enrollment_completion.py"
       - "scripts/restore_config_password_guard.py"
       - "scripts/restore_config_password_guard.py"
       - "scripts/inspect_efrp_android_wiring.py"
@@ -17,11 +19,13 @@ on:
       - "CREDIXCEL-Control-fixed7-sin-bloqueos.zip"
   push:
     paths:
+      - ".github/workflows/android.yml"
       - "scripts/restore_config_password_guard.py"
       - ".github/workflows/android.yml"
       - "scripts/prepare_android_fcm.py"
       - "scripts/prepare_efrp_android.py"
       - "scripts/prepare_efrp_android_wiring.py"
+      - "scripts/prepare_efrp_enrollment_completion.py"
       - "CREDIXCEL-Control-fixed7-sin-bloqueos.zip"
 
 jobs:
@@ -73,6 +77,9 @@ jobs:
       - name: Integrar autorización EFRP autenticada en Android
         run: python3 scripts/prepare_efrp_android_wiring.py
 
+      - name: Confirmar FCM y enrolamiento completo antes de EFRP
+        run: python3 scripts/prepare_efrp_enrollment_completion.py
+
       - name: Restaurar protección de configuración por contraseña administrativa
         run: |
           set -euo pipefail
@@ -118,10 +125,10 @@ jobs:
           "$APKANALYZER" manifest print "$APK" > manifest.txt
           echo "=== Manifiesto ==="
           cat manifest.txt
-          grep -q 'android:versionCode="101"' manifest.txt
-          grep -q 'android:versionName="1.4.13-r2"' manifest.txt
+          grep -q 'android:versionCode="102"' manifest.txt
+          grep -q 'android:versionName="1.4.13-r3"' manifest.txt
           grep -q 'package="com.credixcel.control"' manifest.txt
-          echo "APK_IDENTITY_CHECK=PASS (com.credixcel.control 1.4.13-r2 / 101)"
+          echo "APK_IDENTITY_CHECK=PASS (com.credixcel.control 1.4.13-r3 / 102)"
 
       - name: Guardar APK y manifiesto
         uses: actions/upload-artifact@v4
