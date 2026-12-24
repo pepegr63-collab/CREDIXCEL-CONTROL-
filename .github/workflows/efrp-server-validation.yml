@@ -3,15 +3,19 @@ name: Validar endpoint EFRP del servidor
 on:
   push:
     branches:
-      - integration/efrp-server-endpoint-r1
+      - integration/efrp-endpoint-tests-r1
     paths:
       - "server.js"
+      - "efrp-config.js"
+      - "tests/efrp-config.test.js"
       - ".github/workflows/efrp-server-validation.yml"
   pull_request:
     branches:
       - integration/1.4.5-production-panel-live
     paths:
       - "server.js"
+      - "efrp-config.js"
+      - "tests/efrp-config.test.js"
       - ".github/workflows/efrp-server-validation.yml"
 
 jobs:
@@ -25,4 +29,6 @@ jobs:
         with:
           node-version: "20"
       - name: Validate backend JavaScript syntax
-        run: node --check server.js
+        run: node --check server.js && node --check efrp-config.js
+      - name: Run EFRP endpoint contract tests
+        run: node --test tests/efrp-config.test.js
