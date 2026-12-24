@@ -45,15 +45,15 @@ if 'firebase-bom' not in app_text:
 '''
 # Keep this EFRP candidate installable over the lab device's 1.4.12-r3.
 # Never ship the source archive's placeholder metadata.
-app_text, code_count = re.subn(r"(?m)^(\s*versionCode\s*=\s*)\d+\s*$", r"\g<1>101", app_text)
+app_text, code_count = re.subn(r"(?m)^(\s*versionCode\s*=\s*)\d+\s*$", r"\g<1>102", app_text)
 version_name_lines = [line for line in app_text.splitlines() if line.strip().startswith("versionName")]
 if len(version_name_lines) != 1:
     raise SystemExit(f"Versionado Android inesperado: versionName={len(version_name_lines)}")
-app_text = app_text.replace(version_name_lines[0], '        versionName = "1.4.13-r2"')
-if code_count != 1 or "versionCode = 101" not in app_text:
+app_text = app_text.replace(version_name_lines[0], '        versionName = "1.4.13-r3"')
+if code_count != 1 or "versionCode = 102" not in app_text:
     raise SystemExit(f"Versionado Android inesperado: versionCode={code_count}")
-if 'versionName = "1.4.13-r2"' not in app_text:
-    raise SystemExit("No se pudo fijar versionName 1.4.13-r2")
+if 'versionName = "1.4.13-r3"' not in app_text:
+    raise SystemExit("No se pudo fijar versionName 1.4.13-r3")
 app_gradle.write_text(app_text, encoding="utf-8")
 
 manifest = app_dir / "src/main/AndroidManifest.xml"
