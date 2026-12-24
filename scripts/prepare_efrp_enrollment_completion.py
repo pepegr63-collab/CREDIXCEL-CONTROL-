@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Make FCM registration and server enrollment completion a strict prerequisite for EFRP."""
 from pathlib import Path
+import re
 
 root = Path("buildsrc/CREDIXCEL-Control/android/app/src/main/java/com/credixcel/control")
 fcm_file = root / "fcm/FcmTokenRegistrar.kt"
@@ -44,26 +45,41 @@ if "suspend fun registerAndWait" not in fcm:
 if "import kotlin.coroutines.resume" not in fcm:
     fcm = fcm.replace("import java.net.URL\n", "import java.net.URL\nimport kotlin.coroutines.resume\nimport kotlin.coroutines.suspendCoroutine\n", 1)
 
-fcm = fcm.replace(
-    "private fun postToken(context: Context, prefs: Prefs, fcmToken: String) {",
-    "private fun postToken(context: Context, prefs: Prefs, fcmToken: String): Boolean {",
-    1
-)
-fcm = fcm.replace("val deviceId = prefs.deviceId ?: return", "val deviceId = prefs.deviceId ?: return false", 1)
-fcm = fcm.replace("val deviceToken = prefs.token ?: return", "val deviceToken = prefs.token ?: return false", 1)
-fcm = fcm.replace("if (!base.startsWith(\"https://\")) return", "if (!base.startsWith(\"https://\")) return false", 1)
-fcm = fcm.replace(
-    "            connection.responseCode\n        } catch (_: Exception) {\n            // Token registration is retried the next time the app starts.\n        } finally {",
-    "            return connection.responseCode in 200..299\n        } catch (_: Exception) {\n            false\n        } finally {",
-    1
-)
-# Kotlin requires every branch of the Boolean-returning try expression to return a Boolean.
-# Keep this explicit fallback even if the response-code replacement above changes.
-fcm = fcm.replace(
-    "// Token registration is retried the next time the app starts.",
-    "// Token registration is retried the next time the app starts.\n            false",
-    1
-)
+# Replace the whole generated function, rather than patching fragments.
+# A Boolean expression in the try/catch/finally guarantees every path returns.
+post_token = """    private fun postToken(context: Context, prefs: Prefs, fcmToken: String): Boolean {
+        val deviceId = prefs.deviceId ?: return false
+        val deviceToken = prefs.token ?: return false
+        val base = prefs.serverUrl.trimEnd('/')
+        if (!base.startsWith("https://")) return false
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL("$base/api/device/fcm-token").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 15000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val body = JSONObject()
+                .put("deviceId", deviceId)
+                .put("deviceToken", deviceToken)
+                .put("fcmToken", fcmToken)
+                .toString()
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            connection.responseCode in 200..299
+        } catch (_: Exception) {
+            false
+        } finally {
+            connection?.disconnect()
+        }
+    }"""
+pattern = r"    private fun postToken\\(context: Context, prefs: Prefs, fcmToken: String\\)\\s*\\{.*?\\n    \\}\\n(?=\\})"
+fcm, replaced = re.subn(pattern, lambda _: post_token + "\\n", fcm, count=1, flags=re.S)
+if replaced != 1:
+    raise SystemExit("EFRP_ENROLLMENT_FAIL: could not replace complete FCM postToken function")
+if "private fun postToken(context: Context, prefs: Prefs, fcmToken: String): Boolean" not in fcm or "return try {" not in fcm or "finally {\n            connection?.disconnect()" not in fcm:
+    raise SystemExit("EFRP_ENROLLMENT_FAIL: complete Boolean postToken contract missing")
 if "catch (_: Exception) {\n            false" not in fcm:
     raise SystemExit("EFRP_ENROLLMENT_FAIL: FCM exception path does not return false")
 
