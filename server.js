@@ -161,8 +161,6 @@ async function initDb() {
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS fcm_token TEXT;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_complete BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_owner_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
-    ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_complete BOOLEAN NOT NULL DEFAULT FALSE;
-    ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_owner_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_completed_at TEXT;
 
     CREATE TABLE IF NOT EXISTS device_commands (
