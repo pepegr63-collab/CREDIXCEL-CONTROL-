@@ -74,7 +74,7 @@ post_token = """    private fun postToken(context: Context, prefs: Prefs, fcmTok
             connection?.disconnect()
         }
     }"""
-pattern = r"    private fun postToken\\(context: Context, prefs: Prefs, fcmToken: String\\)\\s*\\{.*?\\n    \\}\\n(?=\\})"
+pattern = r"    private fun postToken\(context: Context, prefs: Prefs, fcmToken: String\)\s*\{.*?\n    \}\n(?=\})"
 fcm, replaced = re.subn(pattern, lambda _: post_token + "\\n", fcm, count=1, flags=re.S)
 if replaced != 1:
     raise SystemExit("EFRP_ENROLLMENT_FAIL: could not replace complete FCM postToken function")
