@@ -23,6 +23,7 @@ on:
       - "scripts/prepare_android_fcm.py"
       - "scripts/prepare_efrp_android.py"
       - "scripts/prepare_efrp_android_wiring.py"
+      - "scripts/prepare_efrp_enrollment_completion.py"
       - "CREDIXCEL-Control-fixed7-sin-bloqueos.zip"
 
 jobs:
