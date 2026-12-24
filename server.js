@@ -1,4 +1,5 @@
 import express from 'express';
+import { createEfrpConfigHandler } from './efrp-config.js';
 import cors from 'cors';
 import pg from 'pg';
 import jwt from 'jsonwebtoken';
@@ -367,6 +368,9 @@ app.post('/api/device/commands/ack', async (req, res, next) => {
     res.json({ acknowledged: true, status: finalStatus });
   } catch (e) { next(e); }
 });
+
+// EFRP allowlist is supplied only by protected server environment configuration.
+app.post('/api/device/efrp/config', createEfrpConfigHandler({ pool, audit }));
 
 app.post('/api/device/sync', async (req, res, next) => {
   try {
