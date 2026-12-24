@@ -123,10 +123,10 @@ jobs:
           "$APKANALYZER" manifest print "$APK" > manifest.txt
           echo "=== Manifiesto ==="
           cat manifest.txt
-          grep -q 'android:versionCode="101"' manifest.txt
-          grep -q 'android:versionName="1.4.13-r2"' manifest.txt
+          grep -q 'android:versionCode="102"' manifest.txt
+          grep -q 'android:versionName="1.4.13-r3"' manifest.txt
           grep -q 'package="com.credixcel.control"' manifest.txt
-          echo "APK_IDENTITY_CHECK=PASS (com.credixcel.control 1.4.13-r2 / 101)"
+          echo "APK_IDENTITY_CHECK=PASS (com.credixcel.control 1.4.13-r3 / 102)"
 
       - name: Guardar APK y manifiesto
         uses: actions/upload-artifact@v4
