@@ -49,7 +49,8 @@ fcm = fcm.replace(
     "private fun postToken(context: Context, prefs: Prefs, fcmToken: String): Boolean {",
     1
 )
-fcm = fcm.replace("val deviceId = prefs.deviceId ?: return\n        val deviceToken = prefs.token ?: return", "val deviceId = prefs.deviceId ?: return false\n        val deviceToken = prefs.token ?: return false", 1)
+fcm = fcm.replace("val deviceId = prefs.deviceId ?: return", "val deviceId = prefs.deviceId ?: return false", 1)
+fcm = fcm.replace("val deviceToken = prefs.token ?: return", "val deviceToken = prefs.token ?: return false", 1)
 fcm = fcm.replace("if (!base.startsWith(\"https://\")) return", "if (!base.startsWith(\"https://\")) return false", 1)
 fcm = fcm.replace(
     "            connection.responseCode\n        } catch (_: Exception) {\n            // Token registration is retried the next time the app starts.\n        } finally {",
