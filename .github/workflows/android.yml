@@ -10,6 +10,7 @@ on:
       - "scripts/prepare_android_fcm.py"
       - "scripts/prepare_efrp_android.py"
       - "scripts/prepare_efrp_android_wiring.py"
+      - "scripts/prepare_efrp_enrollment_completion.py"
       - "scripts/restore_config_password_guard.py"
       - "scripts/restore_config_password_guard.py"
       - "scripts/inspect_efrp_android_wiring.py"
@@ -72,6 +73,9 @@ jobs:
 
       - name: Integrar autorización EFRP autenticada en Android
         run: python3 scripts/prepare_efrp_android_wiring.py
+
+      - name: Confirmar FCM y enrolamiento completo antes de EFRP
+        run: python3 scripts/prepare_efrp_enrollment_completion.py
 
       - name: Restaurar protección de configuración por contraseña administrativa
         run: |
