@@ -75,7 +75,7 @@ post_token = """    private fun postToken(context: Context, prefs: Prefs, fcmTok
         }
     }"""
 pattern = r"    private fun postToken\(context: Context, prefs: Prefs, fcmToken: String\)\s*\{.*?\n    \}\n(?=\})"
-fcm, replaced = re.subn(pattern, lambda _: post_token + "\\n", fcm, count=1, flags=re.S)
+fcm, replaced = re.subn(pattern, lambda _: post_token + "\n", fcm, count=1, flags=re.S)
 if replaced != 1:
     raise SystemExit("EFRP_ENROLLMENT_FAIL: could not replace complete FCM postToken function")
 if "private fun postToken(context: Context, prefs: Prefs, fcmToken: String): Boolean" not in fcm or "return try {" not in fcm or "finally {\n            connection?.disconnect()" not in fcm:
@@ -83,7 +83,7 @@ if "private fun postToken(context: Context, prefs: Prefs, fcmToken: String): Boo
 if "catch (_: Exception) {\n            false" not in fcm:
     raise SystemExit("EFRP_ENROLLMENT_FAIL: FCM exception path does not return false")
 
-if "private fun postToken(context: Context, prefs: Prefs, fcmToken: String): Boolean" not in fcm or "return connection.responseCode in 200..299" not in fcm:
+if "private fun postToken(context: Context, prefs: Prefs, fcmToken: String): Boolean" not in fcm or "connection.responseCode in 200..299" not in fcm:
     raise SystemExit("EFRP_ENROLLMENT_FAIL: FCM postToken not converted to Boolean")
 
 if "data class EnrollmentCompleteRequest" not in api:
