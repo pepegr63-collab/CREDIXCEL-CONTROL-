@@ -5,6 +5,7 @@ on:
   pull_request:
     branches:
       - "feature/offline-unlock-six-digit-r8"
+      - "feature/efrp-admin-account-r2"
     paths:
       - ".github/workflows/android.yml"
       - "scripts/prepare_android_fcm.py"
@@ -18,6 +19,7 @@ on:
       - "CREDIXCEL-Control-fixed7-sin-bloqueos.zip"
   push:
     paths:
+      - ".github/workflows/android.yml"
       - "scripts/restore_config_password_guard.py"
       - ".github/workflows/android.yml"
       - "scripts/prepare_android_fcm.py"
