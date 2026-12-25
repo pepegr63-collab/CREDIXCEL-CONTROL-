@@ -234,6 +234,7 @@ async function initDb() {
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS fcm_token TEXT;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_complete BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_owner_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE devices ADD COLUMN IF NOT EXISTS device_owner_admin_verified_at TEXT;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS enrollment_completed_at TEXT;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS launcher_hidden BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE devices ADD COLUMN IF NOT EXISTS config_password_salt TEXT;
@@ -1192,6 +1193,33 @@ app.post('/api/device/offline-unlock/redeem', async (req, res, next) => {
 
 
 // EFRP administrative allowlist is read only from protected Render environment configuration.
+
+/**
+ * Explicit administrator verification gate for EFRP.
+ * The app-reported Device Owner booleans are not an independent attestation.
+ * An authenticated CREDIXCEL administrator must verify the device separately
+ * (for example, using the documented ADB read-only check) before EFRP config
+ * can be delivered. This records who approved it without storing account IDs.
+ */
+app.post('/api/admin/devices/:id/efrp/verify-owner', admin, async (req, res, next) => {
+  try {
+    if (req.body?.confirmed !== true) {
+      return res.status(400).json({ error: 'Se requiere confirmación explícita del administrador.' });
+    }
+    const result = await pool.query(
+      `UPDATE devices
+       SET device_owner_admin_verified_at=$1, updated_at=$1
+       WHERE id=$2
+       RETURNING id, device_owner_admin_verified_at`,
+      [now(), req.params.id]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: 'Equipo no encontrado.' });
+    await audit('DEVICE_EFRP_OWNER_ADMIN_VERIFIED', 'device', req.params.id,
+      'Administrador confirmó Device Owner mediante verificación independiente; sin identificadores de cuenta');
+    res.json({ verified: true, verifiedAt: result.rows[0].device_owner_admin_verified_at });
+  } catch (e) { next(e); }
+});
+
 app.post('/api/device/efrp/config', async (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   try {
@@ -1201,7 +1229,7 @@ app.post('/api/device/efrp/config', async (req, res, next) => {
     }
 
     const found = await pool.query(
-      `SELECT id, android_id, enrollment_complete, device_owner_confirmed
+      `SELECT id, android_id, enrollment_complete, device_owner_confirmed, device_owner_admin_verified_at
        FROM devices WHERE id=$1 AND device_token=$2 LIMIT 1`,
       [deviceId, deviceToken]
     );
@@ -1209,6 +1237,9 @@ app.post('/api/device/efrp/config', async (req, res, next) => {
     if (!device) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
     if (!device.enrollment_complete || !device.device_owner_confirmed) {
       return res.status(409).json({ error: 'Se requiere enrolamiento completo y Device Owner confirmado.' });
+    }
+    if (!device.device_owner_admin_verified_at) {
+      return res.status(403).json({ error: 'EFRP requiere verificación independiente de Device Owner por un administrador CREDIXCEL.' });
     }
     if (!device.android_id || String(androidId).trim() !== String(device.android_id).trim()) {
       return res.status(403).json({ error: 'La identidad Android no coincide con el equipo enrolado.' });
