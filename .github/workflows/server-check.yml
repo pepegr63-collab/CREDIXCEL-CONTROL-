@@ -29,6 +29,8 @@ jobs:
           node-version: '22'
       - name: Check server JavaScript syntax
         run: node --check server.js
+      - name: Check EFRP administrator verification gate
+        run: python3 scripts/check_efrp_admin_owner_gate.py
       - name: Check inline admin panel JavaScript syntax
         shell: bash
         run: |
