@@ -16,13 +16,16 @@ if "import com.credixcel.control.network.EfrpConfigRequest" not in main:
 main_marker = "EFRP_SERVER_POLICY_APPLIED"
 
 if "data class EfrpConfigRequest" not in api:
-    anchor = "@Serializable data class DeviceState"
-    if anchor not in api:
-        raise SystemExit("EFRP_WIRING_FAIL: no se encontró el modelo DeviceState")
+    import re
+    match = re.search(r"(?m)^\\s*@Serializable\\s*\\ndata class [A-Za-z0-9_]+\\(", api)
+    if not match:
+        match = re.search(r"(?m)^data class [A-Za-z0-9_]+\\(", api)
+    if not match:
+        raise SystemExit("EFRP_WIRING_FAIL: no se encontró un modelo serializable para insertar los DTO EFRP")
     models = """@Serializable data class EfrpConfigRequest(val deviceId: String, val deviceToken: String, val androidId: String)
 @Serializable data class EfrpConfigResponse(val configured: Boolean = false, val enabled: Boolean = false, val accounts: List<String> = emptyList(), val error: String? = null)
 """
-    api = api.replace(anchor, models + anchor, 1)
+    api = api[:match.start()] + models + api[match.start():]
 
 if "suspend fun efrpConfig(" not in api:
     anchor = '    @POST("/api/device/sync") suspend fun sync(@Body body: Map<String,String>): DeviceState'
@@ -93,8 +96,7 @@ if "EFRP_ENROLLMENT_POLICY_APPLIED" not in main:
                                     }'''
     main = main.replace(enroll_anchor, enroll_replacement, 1)
 
-# Manual sync is an operational action, not a configuration-edit action.
-main = main.replace("enabled = hasCredentials && !busy && configUnlocked,", "enabled = hasCredentials && !busy,", 1)
+# Preserve the r11 password gate on configuration and manual synchronization controls.
 if "import android.content.ComponentName" not in main:
     main = main.replace("import android.content.Intent", "import android.content.Intent\nimport android.content.ComponentName", 1)
 if "import android.content.pm.PackageManager" not in main:
@@ -177,7 +179,7 @@ checks = {
     "authenticated_endpoint": '"/api/device/efrp/config"' in api_check,
     "enrollment_efrp_call": "EFRP_ENROLLMENT_POLICY_APPLIED" in main_check and "buildApi(server).efrpConfig(" in main_check,
     "launcher_alias_disabled": "EFRP_LAUNCHER_ALIAS_READY" in main_check and "COMPONENT_ENABLED_STATE_DISABLED" in main_check,
-    "sync_not_password_gated": "enabled = hasCredentials && !busy," in main_check,
+    "sync_password_gated": "enabled = hasCredentials && !busy && configUnlocked," in main_check,
     "sync_path_call": "api.efrpConfig(" in main_check,
     "android_id_binding": "Settings.Secure.ANDROID_ID" in main_check,
     "policy_after_server_response": "policy.configured && policy.enabled" in main_check,
