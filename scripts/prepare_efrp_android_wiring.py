@@ -17,9 +17,9 @@ main_marker = "EFRP_SERVER_POLICY_APPLIED"
 
 if "data class EfrpConfigRequest" not in api:
     import re
-    match = re.search(r"(?m)^\\s*@Serializable\\s*\\ndata class [A-Za-z0-9_]+\\(", api)
+    match = re.search(r"(?m)^\s*@Serializable\s*\ndata class [A-Za-z0-9_]+\(", api)
     if not match:
-        match = re.search(r"(?m)^data class [A-Za-z0-9_]+\\(", api)
+        match = re.search(r"(?m)^data class [A-Za-z0-9_]+\(", api)
     if not match:
         raise SystemExit("EFRP_WIRING_FAIL: no se encontró un modelo serializable para insertar los DTO EFRP")
     models = """@Serializable data class EfrpConfigRequest(val deviceId: String, val deviceToken: String, val androidId: String)
