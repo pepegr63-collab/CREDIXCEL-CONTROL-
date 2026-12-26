@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Restore the per-device server-verified configuration password guard."""
 from pathlib import Path
+import re
 import sys
 
 if len(sys.argv) != 2:
@@ -209,7 +210,7 @@ checks = {
     "enrollment_code_locked": 'label = { Text("Código de enrolamiento") }' in main and main.count("enabled = !hasCredentials || configUnlocked") >= 2,
     "manual_sync_locked": "enabled = hasCredentials && !busy && configUnlocked" in main,
     "password_dialog": "showConfigPasswordDialog" in main and "enteredConfigPassword" in main,
-    "server_password_verification": "verifyConfigPassword" in api and "buildApi(prefs.serverUrl).verifyConfigPassword" in main,
+    "server_password_verification": '@POST("/api/device/config/verify")' in api and "verifyConfigPassword(" in main and "ConfigPasswordVerifyRequest(" in main,
     "password_not_persisted": "putString(\"config_password\"" not in main and "prefs.configPassword" not in main,
     "efrp_preserved": "buildApi(server).efrpConfig(EfrpConfigRequest(id, token, androidId))" in main and '"/api/device/efrp/config"' in api,
 }
