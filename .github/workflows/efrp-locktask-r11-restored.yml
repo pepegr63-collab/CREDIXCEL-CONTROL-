@@ -1,5 +1,6 @@
 name: CREDIXCEL 1.4.11 offline unlock r11 factory reset guard
 # Trigger validation after correcting the r11 password verification predicate.
+# Re-run after making the source snapshot log-size safe; ZIP retains complete files.
 # Trigger validation after correcting the EFRP wiring regex.
 # Rebuild isolated branch after offline manual unlock retry hardening
 
