@@ -1,0 +1,836 @@
+name: CREDIXCEL 1.4.11 offline unlock r11 factory reset guard
+# Rebuild isolated branch after offline manual unlock retry hardening
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fixed12-fcm-review
+      - fixed12-locktask-fix
+      - fixed12-background-lock-fix
+      - recovery-unlock-1.3.0
+      - recovery-unlock-1.3.1-exit-order
+      - fix/1.3.2-return-home-after-unlock
+      - fix/1.3.3-strict-kiosk-locktask
+      - fix/1.3.5-explicit-system-home
+      - fix/1.3.6-verified-unlock-home
+      - fix/1.3.7-remove-home-intent
+      - fix/1.3.8-boot-lock-recovery
+      - fix/1.3.9-offline-boot-recovery
+      - fix/1.4.0-verified-boot-home
+      - fix/1.4.1-locktask-home-decoupling
+      - feature/global-lock-screen-message-android
+      - feature/1.4.8-config-guard-panel
+      - feature/1.4.9-launcher-alias-ack-retry
+      - fix/1.4.9-enrollment-autoconfirm-r1
+      - fix/1.4.9-boot-priority-r1
+      - fix/1.4.9-boot-local-lock-r5
+      - fix/1.4.9-boot-local-lock-r6
+      - fix/1.4.9-boot-timing-r7
+      - fix/1.4.9-boot-trace-r8
+      - fix/1.4.9-boot-lifecycle-r9
+      - fix/1.4.9-locktask-guard-r10
+      - fix/1.4.9-locktask-guard-r11
+      - fix/1.4.9-locktask-guard-r12
+      - fix/1.4.9-locktask-guard-r13
+      - fix/1.4.9-direct-boot-r14
+      - fix/1.4.9-lock-status-r15
+      - fix/1.4.9-auto-status-r16
+      - fix/1.4.9-boot-fast-lock-r17
+      - feature/1.4.10-restricted-connectivity
+      - feature/offline-manual-unlock
+      - feature/offline-unlock-hardening-r1
+      - feature/offline-unlock-production-key-r5
+      - feature/offline-unlock-six-digit-r8
+      - fix/fcm-command-ack-r9
+      - fix/offline-unlock-recovery-r10
+      - feature/1.4.12-enrollment-once-reset-guard
+      - integration/efrp-locktask-r11-restored-r1
+    paths:
+      - 'CREDIXCEL-Control-fixed11-fcm-patch.zip'
+      - '.github/workflows/fixed12-review-build.yml'
+      - '.github/workflows/credixcel-1.4.8-config-guard.yml'
+      - 'scripts/fixed12-managed-screen.py.gz.b64'
+      - 'scripts/fixed12-locktask-fix.py'
+      - 'scripts/fixed12-background-lock.py'
+      - 'scripts/fixed12-recovery-unlock.py'
+      - 'scripts/prepare_efrp_android.py'
+      - 'scripts/prepare_efrp_android_wiring.py'
+      - 'scripts/restore_config_password_guard.py'
+      - 'scripts/inspect_efrp_android_wiring.py'
+      - 'scripts/dump_efrp_android_sources.py'
+      - 'scripts/factory-reset-protection.py'
+      - 'scripts/fixed13-strict-kiosk.py'
+      - 'scripts/fixed12-return-home-after-unlock.py'
+      - 'scripts/fixed14-restore-system-home.py'
+      - 'scripts/fixed15-verified-unlock-home.py'
+      - 'scripts/fixed16-remove-home-intent.py'
+      - 'scripts/fixed17-boot-lock-recovery.py'
+      - 'scripts/fixed18-offline-home-recovery.py'
+      - 'scripts/fixed19-verified-home-boot.py'
+      - 'scripts/fixed20-locktask-home-decoupling.py'
+      - 'scripts/fixed21-global-lock-message.py'
+      - 'scripts/fixed22-enrollment-completion.py'
+      - 'scripts/fixed27-config-guard-visibility.py'
+      - 'scripts/fixed28-enrollment-autoconfirm.py'
+      - 'scripts/fixed29-enrollment-diagnostics.py'
+      - 'scripts/fixed30-home-boot-diagnostics.py'
+      - 'scripts/fixed31-authenticated-boot-gate.py'
+      - 'scripts/fixed32-local-first-boot-lock.py'
+      - 'scripts/fixed33-boot-relaunch-managed-home.py'
+      - 'scripts/fixed34-boot-timing-diagnostics.py'
+      - 'scripts/fixed35-persistent-boot-trace.py'
+      - 'scripts/fixed36-boot-lifecycle-trace.py'
+      - 'scripts/fixed37-locktask-guard-r10.py'
+      - 'scripts/fixed38-locktask-transaction-r11.py'
+      - 'scripts/fixed39-user-unlocked-boot-recovery-r12.py'
+      - 'scripts/fixed40-user-present-boot-recovery-r13.py'
+      - 'scripts/fixed41-direct-boot-recovery-r14.py'
+      - 'scripts/fixed42-lock-status-r15.py'
+      - 'scripts/fixed43-auto-status-refresh-r16.py'
+      - 'scripts/fixed44-boot-fast-lock-r17.py'
+      - 'scripts/fixed45-restricted-connectivity.py'
+      - 'scripts/fixed46-connectivity-locktask-guard.py'
+      - 'server.js'
+      - 'public/index.html'
+      - 'scripts/offline-manual-unlock-android.py'
+      - 'scripts/offline-unlock-hardening.py'
+      - 'scripts/offline-unlock-production-key.py'
+      - 'scripts/offline-unlock-sync-atomic-r7.py'
+      - 'scripts/offline-unlock-six-digit-android.py'
+      - 'scripts/fcm-command-ack-r9.py'
+      - 'scripts/offline-unlock-six-digit-android.py'
+      - 'scripts/fixed12-recovery-unlock.py'
+
+permissions:
+  contents: read
+
+jobs:
+  fixed12-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout isolated review branch
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Extract fixed11 FCM source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f CREDIXCEL-Control-fixed11-fcm-patch.zip
+          mkdir -p "$RUNNER_TEMP/credixcel-source"
+          unzip -q CREDIXCEL-Control-fixed11-fcm-patch.zip -d "$RUNNER_TEMP/credixcel-source"
+          PROJECT="$(find "$RUNNER_TEMP/credixcel-source" -name settings.gradle.kts -printf '%h\n' | head -n 1)"
+          test -n "$PROJECT"
+          echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
+
+      - name: Restore Android release signing key
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "Falta ANDROID_KEYSTORE_BASE64"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/credixcel-signing"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/credixcel-signing/credixcel-release.jks"
+          test -s "$RUNNER_TEMP/credixcel-signing/credixcel-release.jks"
+          chmod 600 "$RUNNER_TEMP/credixcel-signing/credixcel-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/credixcel-signing/credixcel-release.jks" >> "$GITHUB_ENV"
+
+      - name: Apply fixed12 corrections and release version
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          root = Path(os.environ["PROJECT_DIR"])
+          gradle_file = root / "android/app/build.gradle.kts"
+          text = gradle_file.read_text()
+
+          # 1.3.5 restores verified system HOME after authenticated UNLOCK; preserve package and signing identity.
+          text, code_count = re.subn(r'(?m)^(\s*versionCode\s*=\s*)\d+', r'\g<1>36', text)
+          text, name_count = re.subn(r'(?m)^(\s*versionName\s*=\s*).+$', r'\g<1>"1.3.5"', text)
+          if code_count != 1 or name_count != 1:
+              raise SystemExit(f"No se pudo fijar versionCode/versionName de forma inequívoca: code={code_count}, name={name_count}")
+
+          start = text.index('    signingConfigs {')
+          end = text.index('\n\n    compileOptions', start)
+          replacement = '''    // Release signing uses the repository Actions secrets restored by the workflow.
+              val releaseStorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+              val releaseStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+              val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+              val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+              val hasReleaseSigning = listOf(
+                  releaseStorePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword
+              ).all { !it.isNullOrBlank() }
+
+              if (hasReleaseSigning) {
+                  signingConfigs {
+                      create("release") {
+                          storeFile = file(releaseStorePath!!)
+                          storePassword = releaseStorePassword!!
+                          keyAlias = releaseKeyAlias!!
+                          keyPassword = releaseKeyPassword!!
+                      }
+                  }
+              }'''
+          text = text[:start] + replacement + text[end:]
+
+          target = '            signingConfig = signingConfigs.getByName("release")'
+          if target not in text:
+              raise SystemExit("No se encontró la asignación de signingConfig release esperada")
+          text = text.replace(
+              target,
+              '            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")',
+              1
+          )
+          gradle_file.write_text(text)
+
+          # Bridge the Android receiver to the command protocol currently deployed on Render.
+          api_file = root / "android/app/src/main/java/com/credixcel/control/network/Api.kt"
+          api = api_file.read_text()
+          command_dtos = '''
+          // Current Render device_commands protocol.
+          @Serializable
+          data class CommandClaimRequest(
+              val deviceId: String,
+              val deviceToken: String,
+              val commandId: String
+          )
+
+          @Serializable
+          data class CommandClaimResponse(
+              val commandId: String,
+              val action: String
+          )
+
+          @Serializable
+          data class CommandAckRequest(
+              val deviceId: String,
+              val deviceToken: String,
+              val commandId: String,
+              val success: Boolean,
+              val result: String
+          )
+
+          @Serializable
+          data class CommandAckResponse(
+              val acknowledged: Boolean,
+              val status: String
+          )
+          '''
+          if "data class CommandClaimRequest" not in api:
+              api = api.replace("interface CredixcelApi {", command_dtos + "\ninterface CredixcelApi {", 1)
+          if "/api/device/commands/claim" not in api:
+              endpoint_marker = '    @POST("/api/device/orders/ack")'
+              if endpoint_marker not in api:
+                  raise SystemExit("No se encontró el endpoint legacy orders/ack para insertar claim/ack.")
+              new_endpoints = '    @POST("/api/device/commands/claim")\n    suspend fun claimCommand(@Body body: CommandClaimRequest): CommandClaimResponse\n\n    @POST("/api/device/commands/ack")\n    suspend fun acknowledgeCommand(@Body body: CommandAckRequest): CommandAckResponse\n\n'
+              api = api.replace(endpoint_marker, new_endpoints + endpoint_marker, 1)
+          api_file.write_text(api)
+
+          service = root / "android/app/src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt"
+          kotlin = service.read_text()
+          if "processServerCommand" not in kotlin:
+              old_receiver = '''        val data = message.data
+                  val orderId = data["orderId"] ?: return
+          '''
+              new_receiver = '''        val data = message.data
+                  val prefs = Prefs(applicationContext)
+
+                  // Render envía commandId/deviceId/action y requiere claim + ACK autenticados.
+                  // El protocolo legacy orderId/HMAC permanece disponible como respaldo.
+                  val commandId = data["commandId"]
+                  if (commandId != null) {
+                      val pushedDeviceId = data["deviceId"] ?: return
+                      val commandAction = data["action"] ?: return
+                      processServerCommand(prefs, pushedDeviceId, commandId, commandAction)
+                      return
+                  }
+
+                  val orderId = data["orderId"] ?: return
+          '''
+              if old_receiver not in kotlin:
+                  raise SystemExit("No se encontró el inicio del receptor FCM legacy.")
+              kotlin = kotlin.replace(old_receiver, new_receiver, 1)
+              kotlin = kotlin.replace(
+                  '''        val signature = data["signature"] ?: return
+                  val prefs = Prefs(applicationContext)
+                  val deviceId = prefs.deviceId ?: return
+          ''',
+                  '''        val signature = data["signature"] ?: return
+                  val deviceId = prefs.deviceId ?: return
+          ''',
+                  1
+              )
+              helper = '''    /** Claim and execute a command using the authenticated Render API. */
+              private fun processServerCommand(
+                  prefs: Prefs,
+                  pushedDeviceId: String,
+                  commandId: String,
+                  pushedAction: String
+              ) {
+                  val deviceId = prefs.deviceId ?: return
+                  val deviceToken = prefs.token ?: return
+                  if (pushedDeviceId != deviceId) return
+
+                  CoroutineScope(Dispatchers.IO).launch {
+                      runCatching {
+                          val serviceApi = api(prefs.serverUrl)
+                          val claimed = serviceApi.claimCommand(
+                              com.credixcel.control.network.CommandClaimRequest(deviceId, deviceToken, commandId)
+                          )
+
+                          val (success, result) =
+                              if (claimed.commandId != commandId || claimed.action != pushedAction) {
+                                  false to "COMMAND_PAYLOAD_MISMATCH"
+                              } else when (claimed.action) {
+                                  "LOCK_DEVICE" -> {
+                                      prefs.protectionActive = true
+                                      val configured = DeviceActions.isDeviceOwner(this@CredixcelMessagingService) &&
+                                          DeviceActions.configureKiosk(this@CredixcelMessagingService) &&
+                                          DeviceActions.applyFinancingProtection(this@CredixcelMessagingService)
+                                      val locked = configured && DeviceActions.lock(this@CredixcelMessagingService)
+                                      if (locked) true to "LOCKED_BY_FCM_COMMAND"
+                                      else false to "LOCK_FAILED_PROTECTION_RETAINED"
+                                  }
+                                  "PING" -> true to "PING_RECEIVED"
+                                  else -> false to "UNSUPPORTED_COMMAND_ACTION:${claimed.action}"
+                              }
+
+                          serviceApi.acknowledgeCommand(
+                              com.credixcel.control.network.CommandAckRequest(
+                                  deviceId, deviceToken, commandId, success, result
+                              )
+                          )
+                      }
+                  }
+              }
+
+          '''
+              anchor = "    private fun registerToken(prefs: Prefs, fcmToken: String) {"
+              if anchor not in kotlin:
+                  raise SystemExit("No se encontró registerToken para insertar el procesador de órdenes.")
+              kotlin = kotlin.replace(anchor, helper + anchor, 1)
+          service.write_text(kotlin)
+
+          # Keep the legacy unlock deferral: a background Firebase service cannot verify Activity Lock Task exit.
+          start = kotlin.index('                val homeCleared = DeviceActions.clearKioskConfiguration(this)')
+          end = kotlin.index('\n            }\n            else -> return', start)
+          replacement = '''                // FirebaseMessagingService cannot stop or verify the Activity Lock Task session.
+                          // Keep protection active; authenticated MainActivity sync must verify release.
+                          prefs.protectionActive = true
+                          "UNLOCK_DEFERRED_ACTIVITY_SYNC_UNVERIFIED"'''
+          service.write_text(kotlin[:start] + replacement + kotlin[end:])
+
+          print("CREDIXCEL strict kiosk release: versionName=1.3.5, versionCode=36; verified system HOME after UNLOCK.")
+          PY
+
+      - name: Apply CREDIXCEL managed administrative screen
+        shell: bash
+        run: |
+          set -euo pipefail
+          base64 --decode scripts/fixed12-managed-screen.py.gz.b64 | gzip -d > "$RUNNER_TEMP/fixed12-managed-screen.py"
+          python3 - "$RUNNER_TEMP/fixed12-managed-screen.py" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          source = p.read_text(encoding="utf-8")
+          source = source.replace("import androidx.activity.result.contract.ActivityResultContracts\\n", "")
+          source = source.replace("    private val requestNotificationsPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }\n", "")
+          source = source.replace("requestNotificationsPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)", "requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1207)")
+          p.write_text(source, encoding="utf-8")
+          PY
+          python3 "$RUNNER_TEMP/fixed12-managed-screen.py" "$PROJECT_DIR"
+
+      - name: Apply delayed Lock Task verification fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed12-locktask-fix.py "$PROJECT_DIR"
+
+      - name: Apply best-effort background command launch fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed12-background-lock.py "$PROJECT_DIR"
+
+      - name: Apply return-to-Android-Home after authenticated UNLOCK
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed12-return-home-after-unlock.py "$PROJECT_DIR"
+
+      - name: Apply strict Lock Task system UI policy (1.3.3)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed13-strict-kiosk.py "$PROJECT_DIR"
+
+      - name: Restore verified Android system HOME (1.3.5)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed14-restore-system-home.py "$PROJECT_DIR"
+
+      - name: Correct verified UNLOCK cleanup and Android HOME selection (1.3.6)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed15-verified-unlock-home.py "$PROJECT_DIR"
+
+      - name: Remove CREDIXCEL HOME resolver entry (1.3.7)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed16-remove-home-intent.py "$PROJECT_DIR"
+
+      - name: Add authenticated BOOT_COMPLETED lock recovery (1.3.8)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed17-boot-lock-recovery.py "$PROJECT_DIR"
+
+      - name: Configure offline HOME boot recovery (1.3.9)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed18-offline-home-recovery.py "$PROJECT_DIR"
+
+      - name: Verify managed HOME selection and asynchronous boot recovery (1.4.0)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed19-verified-home-boot.py "$PROJECT_DIR"
+
+      - name: Decouple Lock Task allowlist from HOME resolver diagnostics (1.4.1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed20-locktask-home-decoupling.py "$PROJECT_DIR"
+
+      - name: Verify authenticated recovery UNLOCK path
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed12-recovery-unlock.py "$PROJECT_DIR"
+
+
+      - name: Add editable CREDIXCEL screen header (1.4.4)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed21-global-lock-message.py "$PROJECT_DIR"
+          python3 - "$PROJECT_DIR" <<'PY'
+          from pathlib import Path
+          import sys
+          gradle = Path(sys.argv[1]) / "android/app/build.gradle.kts"
+          text = gradle.read_text()
+          if "versionCode = 42" not in text or 'versionName = "1.4.1"' not in text:
+              raise SystemExit("No se encontró la versión base 1.4.1 / code 42")
+          text = text.replace("versionCode = 42", "versionCode = 48", 1)
+          text = text.replace('versionName = "1.4.1"', 'versionName = "1.4.9"', 1)
+          gradle.write_text(text)
+          print("PASS: versionName=1.4.9, versionCode=48")
+          PY
+
+      - name: Confirm server-side Android enrollment completion
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed22-enrollment-completion.py "$PROJECT_DIR"
+
+      - name: Apply Android config password and launcher visibility controls (1.4.8)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed27-config-guard-visibility.py "$PROJECT_DIR"
+
+      - name: Retry enrollment confirmation on startup and FCM token rotation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed28-enrollment-autoconfirm.py "$PROJECT_DIR"
+
+      - name: Add enrollment HTTP diagnostics (1.4.9-r2)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed29-enrollment-diagnostics.py "$PROJECT_DIR"
+
+      - name: Add read-only HOME and boot diagnostics (1.4.9-r3)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed30-home-boot-diagnostics.py "$PROJECT_DIR"
+
+      - name: Serialize boot recovery behind authenticated server sync (1.4.9-r4)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed31-authenticated-boot-gate.py "$PROJECT_DIR"
+      
+      - name: Restore local lock immediately before network sync (1.4.9-r5)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed32-local-first-boot-lock.py "$PROJECT_DIR"
+
+      - name: Launch local-first recovery on BOOT_COMPLETED (1.4.9-r6)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed33-boot-relaunch-managed-home.py "$PROJECT_DIR"
+
+      - name: Add read-only boot timing diagnostics (1.4.9-r7)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed34-boot-timing-diagnostics.py "$PROJECT_DIR"
+
+      - name: Persist boot receiver and activity trace (1.4.9-r8)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed35-persistent-boot-trace.py "$PROJECT_DIR"
+
+      - name: Trace Activity lifecycle and Lock Task state after boot (1.4.9-r9)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed36-boot-lifecycle-trace.py "$PROJECT_DIR"
+
+      - name: Guard authenticated Lock Task cleanup and add allowlist diagnostics (1.4.9-r10)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed37-locktask-guard-r10.py "$PROJECT_DIR"
+
+      - name: Make Lock Task cleanup transactional and preserve HOME recovery (1.4.9-r11)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed38-locktask-transaction-r11.py "$PROJECT_DIR"
+
+      - name: Start boot recovery at USER_UNLOCKED with BOOT_COMPLETED fallback (1.4.9-r12)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed39-user-unlocked-boot-recovery-r12.py "$PROJECT_DIR"
+
+      - name: Use manifest-deliverable USER_PRESENT trigger with BOOT_COMPLETED fallback (1.4.9-r13)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed40-user-present-boot-recovery-r13.py "$PROJECT_DIR"
+
+      - name: Add Direct Boot marker and pre-unlock HOME alias recovery (1.4.9-r14)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed41-direct-boot-recovery-r14.py "$PROJECT_DIR"
+
+      - name: Show LOCKED only after Android verifies Lock Task (1.4.9-r15)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed42-lock-status-r15.py "$PROJECT_DIR"
+
+      - name: Refresh panel status automatically on app open (1.4.9-r16)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed43-auto-status-refresh-r16.py "$PROJECT_DIR"
+
+      - name: Apply verified fast path for protected boot Lock Task (1.4.9-r17)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed44-boot-fast-lock-r17.py "$PROJECT_DIR"
+
+      - name: Add restricted Wi-Fi and mobile-data access screen (1.4.10-r1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed45-restricted-connectivity.py "$PROJECT_DIR"
+
+      - name: Prevent Settings panel launch inside strict Lock Task (1.4.10-r2)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fixed46-connectivity-locktask-guard.py "$PROJECT_DIR"
+
+      - name: Integrate signed offline manual unlock on Android (1.4.11-r1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/offline-manual-unlock-android.py "$PROJECT_DIR"
+
+      - name: Add persistent offline-unlock synchronization with WorkManager (1.4.11-r2)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/offline-unlock-workmanager.py "$PROJECT_DIR"
+          grep -q "class OfflineUnlockSyncWorker" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/OfflineUnlockSync.kt"
+          grep -q "enqueueUniqueWork" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/OfflineUnlockSync.kt"
+          grep -q "OfflineUnlockSync.enqueue(this)" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          grep -q "releaseFinancingProtection(this)" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          grep -Fq "30L*60L*1000L" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+
+      - name: Harden offline authorization replay, device binding, and clock rollback (1.4.11-r4)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/offline-unlock-hardening.py "$PROJECT_DIR"
+          grep -q "consumeOfflineUnlockId" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          grep -q "consumed_offline_unlock_jtis" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          grep -q 'p.optString("androidId")==localAndroidId' "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          grep -q "trustedOfflineNow" "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          grep -q 'versionCode = 71' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r4' "$PROJECT_DIR/android/app/build.gradle.kts"
+
+      - name: Bind Android verifier to production-only RSA key (1.4.11-r5)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/offline-unlock-production-key.py "$PROJECT_DIR"
+          grep -q 'versionCode = 72' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r5-prodkey' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '697dac677d1da877968b0fd21286c2a7586ff8d0e68df41071a172d271f2d024' <(python3 - "$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt" <<'PY'
+          from pathlib import Path
+          import base64, hashlib, re, sys
+          source = Path(sys.argv[1]).read_text()
+          match = re.search(r'Base64.decode\("([A-Za-z0-9+/=]+)"', source)
+          if not match:
+              raise SystemExit("No se encontró clave pública embebida.")
+          print(hashlib.sha256(base64.b64decode(match.group(1))).hexdigest())
+          PY
+          )
+
+      # Same-token retries are idempotent while server synchronization is pending.
+      - name: Fix offline authorization lifetime and crash-safe JTI commit (1.4.11-r6)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/offline-unlock-crashsafe-r6.py "$PROJECT_DIR"
+          MAIN="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          PREFS="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          ! grep -Fq 'now-issued<=30L*60L*1000L' "$MAIN"
+          grep -q 'completeOfflineUnlock(jti, raw)' "$MAIN"
+          grep -q 'isOfflineUnlockIdConsumed' "$PREFS"
+          grep -q 'offline_unlock_in_progress' "$PREFS"
+          grep -q 'versionCode = 73' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r6-crashsafe' "$PROJECT_DIR/android/app/build.gradle.kts"
+
+      - name: Make offline unlock sync finalization atomic (1.4.11-r7)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/offline-unlock-sync-atomic-r7.py "$PROJECT_DIR"
+          PREFS="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          WORKER="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/OfflineUnlockSync.kt"
+          grep -q 'fun finishOfflineUnlockSync(deviceStatus: String?, contractStatus: String?)' "$PREFS"
+          grep -q 'finishOfflineUnlockSync(response.deviceStatus, contractStatus)' "$WORKER"
+          ! grep -Fq 'prefs.pendingOfflineUnlockToken = null' "$WORKER"
+          ! grep -Fq 'prefs.manualUnlockPendingSync = false' "$WORKER"
+          grep -q 'versionCode = 74' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r7-atomic-sync' "$PROJECT_DIR/android/app/build.gradle.kts"
+
+      - name: Integrate six-digit offline unlock PIN (1.4.11-r8)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/offline-unlock-six-digit-android.py "$PROJECT_DIR"
+          MAIN="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          PREFS="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          API="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/network/Api.kt"
+          grep -q 'fetchPendingOfflineUnlock' "$API"
+          grep -q 'releaseWithOfflinePin' "$MAIN"
+          grep -q 'KeyboardType.NumberPassword' "$MAIN"
+          grep -q 'fun recordOfflinePinFailure' "$PREFS"
+          grep -q 'offline_pin_locked_until_ms' "$PREFS"
+          grep -q 'versionCode = 75' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r8-six-digit' "$PROJECT_DIR/android/app/build.gradle.kts"
+
+      - name: Harden FCM command execution and ACK reporting (1.4.11-r9)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/fcm-command-ack-r9.py "$PROJECT_DIR"
+
+      - name: Reapply and verify Android factory reset restriction on resume and boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/factory-reset-protection.py "$PROJECT_DIR"
+          DEVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
+          MAIN="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          BOOT="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/boot/CredixcelBootReceiver.kt"
+          grep -q 'fun ensureFactoryResetBlocked(context: Context, reason: String)' "$DEVICE"
+          grep -q 'getUserRestrictions(component)' "$DEVICE"
+          grep -q 'hasUserRestriction(UserManager.DISALLOW_FACTORY_RESET)' "$DEVICE"
+          grep -q 'ensureFactoryResetBlocked(this, "MAIN_ON_RESUME")' "$MAIN"
+          grep -q 'ensureFactoryResetBlocked(context, "BOOT:$action")' "$BOOT"
+          SERVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt"
+          grep -q 'Command claim failed' "$SERVICE"
+          grep -q 'processServerCommand(prefs, pushedDeviceId, commandId, pushedAction)' "$SERVICE"
+          grep -q 'Command dispatched to MainActivity' "$SERVICE"
+          grep -q 'terminal ACK is deferred until Android state verification' "$SERVICE"
+          ! grep -q 'DeviceActions.lock(' "$SERVICE"
+          grep -q 'versionCode = 76' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.11-offline-unlock-r9-fcm-ack' "$PROJECT_DIR/android/app/build.gradle.kts"
+          MAIN="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          grep -q 'Reintentar preparar PIN' "$MAIN"
+          grep -q 'offlinePinStatus' "$MAIN"
+          grep -q "pending_command_action === 'UNLOCK_DEVICE'" server.js
+
+      - name: Integrate EFRP helper on top of the r11 Lock Task source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/prepare_efrp_android.py "$PROJECT_DIR"
+          DEVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
+          grep -q 'fun configureKiosk' "$DEVICE"
+          grep -q 'setLockTaskPackages' "$DEVICE"
+          grep -q 'fun isLockTaskPermitted' "$DEVICE"
+          grep -q 'fun applyFrpPolicy' "$DEVICE"
+
+      - name: Wire authenticated EFRP without replacing r11 FCM command handling
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/prepare_efrp_android_wiring.py
+          python3 scripts/restore_config_password_guard.py "$PROJECT_DIR"
+          python3 scripts/inspect_efrp_android_wiring.py
+          python3 scripts/dump_efrp_android_sources.py
+          MAIN="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
+          DEVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
+          SERVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt"
+          grep -q 'EFRP_SERVER_POLICY_APPLIED' "$MAIN"
+          grep -q 'EFRP_ENROLLMENT_POLICY_APPLIED' "$MAIN"
+          grep -q 'configureKiosk' "$DEVICE"
+          grep -q 'setLockTaskPackages' "$DEVICE"
+          grep -q 'LOCK_TASK_MODE_LOCKED' "$MAIN"
+          grep -q 'processServerCommand' "$SERVICE"
+          grep -q 'Command claim failed' "$SERVICE"
+          grep -q 'enabled = hasCredentials && !busy && configUnlocked' "$MAIN"
+
+      - name: Export combined Android source review snapshot
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/credixcel-efrp-locktask-source"
+          mkdir -p "$OUT"
+          cp -R "$PROJECT_DIR/android/app/src/main" "$OUT/"
+          cp "$PROJECT_DIR/android/app/build.gradle.kts" "$OUT/"
+          tar -czf "$RUNNER_TEMP/credixcel-efrp-locktask-source.tar.gz" -C "$OUT" .
+
+      - name: Set recovery release version (1.4.11-r11)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$PROJECT_DIR/android/app/build.gradle.kts" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          if "versionCode = 76" not in s or 'versionName = "1.4.11-offline-unlock-r9-fcm-ack"' not in s:
+              raise SystemExit("Unexpected base version; refusing to overwrite")
+          s = s.replace("versionCode = 76", "versionCode = 103", 1)
+          s = s.replace('versionName = "1.4.11-offline-unlock-r9-fcm-ack"', 'versionName = "1.4.11-offline-unlock-r11-reset-guard"', 1)
+          p.write_text(s)
+          PY
+          grep -q 'versionCode = 103' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.13-r4-efrp-locktask-r11' "$PROJECT_DIR/android/app/build.gradle.kts"
+      - name: Export generated Android source for lock-task review
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/credixcel-locktask-source"
+          mkdir -p "$OUT"
+          cp "$RUNNER_TEMP/fixed12-managed-screen.py" "$OUT/"
+          cp -R "$PROJECT_DIR/android/app/src/main" "$OUT/"
+          cp "$PROJECT_DIR/android/app/build.gradle.kts" "$OUT/"
+          tar -czf "$RUNNER_TEMP/credixcel-locktask-source.tar.gz" -C "$OUT" .
+
+      - name: Upload generated Android source for lock-task review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CREDIXCEL-locktask-source-review-r9-fcm-ack
+          path: ${{ runner.temp }}/credixcel-locktask-source.tar.gz
+          if-no-files-found: warn
+
+      - name: Validate backend syntax and offline authorization guards
+        run: |
+          node --check server.js
+          node --check "$PROJECT_DIR/server/src/server.js"
+          grep -q 'androidId: boundAndroidId' server.js
+          grep -q 'registeredAndroidId' server.js
+          grep -q 'DEVICE_OFFLINE_UNLOCK_ANDROID_ID_MISMATCH' server.js
+          grep -q 'enrollment_code_used_at' server.js
+          grep -q 'DEVICE_ENROLLMENT_RETRY_REPLAYED' server.js
+          grep -q 'retryAndroidId === enrolledAndroidId' server.js
+          grep -q 'SELECT \* FROM devices WHERE enrollment_code=\$1 FOR UPDATE' server.js
+          grep -q 'El código de enrolamiento ya fue utilizado' server.js || grep -q 'ya fue utilizado y no se puede volver a usar' server.js
+          ! grep -q 'hideAppButton\|showAppButton' public/index.html
+          ! grep -q '/api/admin/devices/:id/visibility' server.js
+
+      - name: Build signed Android Release APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
+          test -n "$ANDROID_KEY_PASSWORD"
+          gradle --no-daemon -p "$PROJECT_DIR" :android:app:assembleRelease
+
+      - name: Verify APK package, version, and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find "$PROJECT_DIR/android/app/build/outputs/apk/release" -name '*.apk' -type f | head -n 1)"
+          test -n "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          test -x "$AAPT"
+          "$AAPT" dump badging "$APK" | grep -E "^package: name='com\\.credixcel\\.control' versionCode='103' versionName='1\\.4\\.13-r4-efrp-locktask-r11'"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          PROD_PUB='MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqI1GhvHW7gabxG0HskRuWJJjc9UhNtBy+6YqQRutix0H8yecN3UEBJOFapvdf+I6skBAdHdEG65j1iSxbKaTnuGnqmplkxN1Maty4B4USUTPOHfhFDO0eapHEZIACHy1108PLPdCBoxLdbqhCC70iMaBTc2mVyKqu0rpj+9GxPkIAvmi8cIV7fiSP/gSZKOUHzlhxTO4Cd4t8sxMjdoBS7RqT4C75mvU0IFHsdQta1cOQQrJi7V5sxq9KpEeumYqDsQ/b7r60OUdkSE7Rficd0iAQ8A3LNNl+xll/XjE6P6ccRP2k3xcvrAEIWZ+oLr7s37SWAv2+fDECp06qOWRLQIDAQAB'
+          DEX_DIR="$RUNNER_TEMP/credixcel-dex"
+          mkdir -p "$DEX_DIR"
+          unzip -Z1 "$APK" | grep -E '^classes([0-9]+)?[.]dex$' > "$DEX_DIR/list.txt"
+          test -s "$DEX_DIR/list.txt"
+          KEY_FOUND=false
+          while IFS= read -r ENTRY; do
+            DEX="$DEX_DIR/$(basename "$ENTRY")"
+            unzip -p "$APK" "$ENTRY" > "$DEX"
+            if grep -aFq "$PROD_PUB" "$DEX"; then KEY_FOUND=true; break; fi
+          done < "$DEX_DIR/list.txt"
+          test "$KEY_FOUND" = true
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CREDIXCEL-Control-1.4.13-r4-efrp-locktask-r11
+          path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
