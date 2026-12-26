@@ -27,14 +27,16 @@ def insert_once(source: str, marker: str, addition: str, label: str) -> str:
 
 # The password is verified by the existing authenticated production-compatible API.
 if "data class ConfigPasswordVerifyRequest" not in api:
-    api = insert_once(
-        api,
-        "@Serializable data class DeviceState",
-        """@Serializable data class ConfigPasswordVerifyRequest(val deviceId: String, val deviceToken: String, val password: String)
-@Serializable data class ConfigPasswordVerifyResponse(val valid: Boolean)
-""",
-        "DeviceState"
-    )
+    model_match = re.search(r"(?m)^@Serializable\\s*\\ndata class DeviceState", api)
+    if not model_match:
+        raise SystemExit("CONFIG_GUARD_FAIL: no se encontró el modelo DeviceState de r11")
+    addition = """@Serializable
+data class ConfigPasswordVerifyRequest(val deviceId: String, val deviceToken: String, val password: String)
+@Serializable
+data class ConfigPasswordVerifyResponse(val valid: Boolean)
+
+"""
+    api = api[:model_match.start()] + addition + api[model_match.start():]
 if '"/api/device/config/verify"' not in api:
     api = insert_once(
         api,
@@ -209,7 +211,7 @@ checks = {
     "password_dialog": "showConfigPasswordDialog" in main and "enteredConfigPassword" in main,
     "server_password_verification": "verifyConfigPassword" in api and "buildApi(prefs.serverUrl).verifyConfigPassword" in main,
     "password_not_persisted": "putString(\"config_password\"" not in main and "prefs.configPassword" not in main,
-    "efrp_preserved": "api.efrpConfig(EfrpConfigRequest(id, token, androidId))" in main and '"/api/device/efrp/config"' in api,
+    "efrp_preserved": "buildApi(server).efrpConfig(EfrpConfigRequest(id, token, androidId))" in main and '"/api/device/efrp/config"' in api,
 }
 for name, ok in checks.items():
     print(f"CONFIG_GUARD_{name.upper()}={'PASS' if ok else 'FAIL'}")
