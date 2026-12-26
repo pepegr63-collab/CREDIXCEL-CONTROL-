@@ -59,6 +59,7 @@ on:
       - 'scripts/restore_config_password_guard.py'
       - 'scripts/inspect_efrp_android_wiring.py'
       - 'scripts/dump_efrp_android_sources.py'
+      - '.github/workflows/efrp-locktask-r11-restored.yml'
       - 'scripts/factory-reset-protection.py'
       - 'scripts/fixed13-strict-kiosk.py'
       - 'scripts/fixed12-return-home-after-unlock.py'
@@ -700,6 +701,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p buildsrc
+          ln -s "$PROJECT_DIR" buildsrc/CREDIXCEL-Control
           python3 scripts/prepare_efrp_android.py "$PROJECT_DIR"
           DEVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/DeviceActions.kt"
           grep -q 'fun configureKiosk' "$DEVICE"
@@ -750,7 +753,7 @@ jobs:
           if "versionCode = 76" not in s or 'versionName = "1.4.11-offline-unlock-r9-fcm-ack"' not in s:
               raise SystemExit("Unexpected base version; refusing to overwrite")
           s = s.replace("versionCode = 76", "versionCode = 103", 1)
-          s = s.replace('versionName = "1.4.11-offline-unlock-r9-fcm-ack"', 'versionName = "1.4.11-offline-unlock-r11-reset-guard"', 1)
+          s = s.replace('versionName = "1.4.11-offline-unlock-r9-fcm-ack"', 'versionName = "1.4.13-r4-efrp-locktask-r11"', 1)
           p.write_text(s)
           PY
           grep -q 'versionCode = 103' "$PROJECT_DIR/android/app/build.gradle.kts"
