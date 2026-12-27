@@ -77,7 +77,7 @@ replacement = r'''    /** Claim commands, dispatch UI-bound actions, and report 
                 return@launch
             }
 
-            if (claimed.commandId != commandId || claimed.action != pushedAction) {
+            if (claimed.commandId != commandId || claimed.action != pushedAction || claimed.commandVersion <= 0L) {
                 runCatching {
                     acknowledgeWithRetry(
                         serviceApi,
@@ -123,22 +123,18 @@ replacement = r'''    /** Claim commands, dispatch UI-bound actions, and report 
                         )
                     }
                     "LOCK_DEVICE", "UNLOCK_DEVICE" -> {
-                        if (!prefs.pendingCommandId.isNullOrBlank()) {
+                        val accepted = prefs.savePendingCommand(commandId, claimed.action, claimed.commandVersion)
+                        if (!accepted) {
                             acknowledgeWithRetry(
                                 serviceApi,
-                                CommandAckRequest(deviceId, deviceToken, commandId, false, "ANOTHER_COMMAND_PENDING")
+                                CommandAckRequest(deviceId, deviceToken, commandId, false, "STALE_COMMAND_VERSION")
                             )
                         } else {
-                            // MainActivity owns the verified Lock Task transition and terminal ACK.
-                            // Do not report success from the FCM service before Android confirms it.
-                            prefs.savePendingCommand(commandId, claimed.action)
+                            // A newer version replaces an older pending command; Activity verifies the version again.
                             val launched = launchCommandActivity(claimed.action, prefs)
                             sendBroadcast(Intent(ACTION_CREDIXCEL_COMMAND_PENDING).setPackage(packageName))
                             showCommandNotification(claimed.action, launched)
-                            Log.i(
-                                "CREDIXCEL-FCM",
-                                "Command dispatched to MainActivity; terminal ACK is deferred until Android state verification; commandId=" + commandId
-                            )
+                            Log.i("CREDIXCEL-FCM", "Versioned command dispatched; version=" + claimed.commandVersion + "; commandId=" + commandId)
                         }
                     }
                     else -> acknowledgeWithRetry(
