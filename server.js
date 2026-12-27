@@ -706,11 +706,11 @@ app.post('/api/device/commands/claim', async (req, res, next) => {
              AND latest.action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
              AND latest.status IN ('SENT','PROCESSING')
          )
-       RETURNING c.id, c.action`,
+       RETURNING c.id, c.action, c.command_version`,
       [commandId, deviceId]
     );
     if (!result.rowCount) return res.status(404).json({ error: 'Orden no disponible.' });
-    res.json({ commandId: result.rows[0].id, action: result.rows[0].action });
+    res.json({ commandId: result.rows[0].id, action: result.rows[0].action, commandVersion: Number(result.rows[0].command_version) });
   } catch (e) { next(e); }
 });
 
@@ -1427,13 +1427,14 @@ async function enqueueLatestDeviceCommand(deviceId, action) {
       [deviceId]
     );
     const commandId = id();
+    const commandVersion = Number(versionResult.rows[0].next_version);
     const createdAt = now();
     await client.query(
       'INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at,command_version) VALUES($1,$2,$3,\'SENT\',$4,$4,$5)',
-      [commandId, deviceId, action, createdAt, Number(versionResult.rows[0].next_version)]
+      [commandId, deviceId, action, createdAt, commandVersion]
     );
     await client.query('COMMIT');
-    return commandId;
+    return { commandId, commandVersion };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
     throw error;
@@ -1460,11 +1461,12 @@ app.post('/api/admin/devices/:id/lock', admin, async (req, res, next) => {
       return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado en el servidor.' });
     }
 
-    const commandId = await enqueueLatestDeviceCommand(device.id, 'LOCK_DEVICE');
+    const queued = await enqueueLatestDeviceCommand(device.id, 'LOCK_DEVICE');
+    const { commandId, commandVersion } = queued;
     try {
       await firebaseMessaging.send({
         token: device.fcm_token,
-        data: { commandId, deviceId: device.id, action: 'LOCK_DEVICE' },
+        data: { commandId, commandVersion: String(commandVersion), deviceId: device.id, action: 'LOCK_DEVICE' },
         android: { priority: 'high' }
       });
       await audit('DEVICE_LOCK_COMMAND_SENT', 'device', device.id, commandId);
@@ -1521,11 +1523,12 @@ app.post('/api/admin/devices/:id/unlock', admin, async (req, res, next) => {
       return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado en el servidor.' });
     }
 
-    const commandId = await enqueueLatestDeviceCommand(device.id, 'UNLOCK_DEVICE');
+    const queued = await enqueueLatestDeviceCommand(device.id, 'UNLOCK_DEVICE');
+    const { commandId, commandVersion } = queued;
     try {
       await firebaseMessaging.send({
         token: device.fcm_token,
-        data: { commandId, deviceId: device.id, action: 'UNLOCK_DEVICE' },
+        data: { commandId, commandVersion: String(commandVersion), deviceId: device.id, action: 'UNLOCK_DEVICE' },
         android: { priority: 'high' }
       });
       await audit('DEVICE_UNLOCK_COMMAND_SENT', 'device', device.id, commandId);
