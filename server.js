@@ -250,6 +250,31 @@ async function initDb() {
       result TEXT
     );
     ALTER TABLE device_commands ADD COLUMN IF NOT EXISTS payload JSONB;
+    ALTER TABLE device_commands ADD COLUMN IF NOT EXISTS command_version BIGINT;
+    WITH ranked AS (
+      SELECT id, ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY created_at ASC, id ASC) AS version
+      FROM device_commands WHERE command_version IS NULL
+    )
+    UPDATE device_commands c SET command_version=ranked.version
+    FROM ranked WHERE c.id=ranked.id;
+    CREATE INDEX IF NOT EXISTS device_commands_latest_idx
+      ON device_commands(device_id, command_version DESC);
+    CREATE OR REPLACE FUNCTION credixcel_assign_device_command_version()
+    RETURNS trigger LANGUAGE plpgsql AS $credixcel$
+    BEGIN
+      IF NEW.command_version IS NULL THEN
+        PERFORM pg_advisory_xact_lock(hashtext(NEW.device_id));
+        SELECT COALESCE(MAX(command_version), 0) + 1
+          INTO NEW.command_version
+          FROM device_commands WHERE device_id=NEW.device_id;
+      END IF;
+      RETURN NEW;
+    END;
+    $credixcel$;
+    DROP TRIGGER IF EXISTS credixcel_device_command_version ON device_commands;
+    CREATE TRIGGER credixcel_device_command_version
+      BEFORE INSERT ON device_commands
+      FOR EACH ROW EXECUTE FUNCTION credixcel_assign_device_command_version();
     CREATE INDEX IF NOT EXISTS device_commands_device_status_idx
       ON device_commands(device_id, status, created_at);
 
@@ -709,15 +734,25 @@ app.post('/api/device/commands/claim', async (req, res, next) => {
     );
     if (!device.rowCount) return res.status(401).json({ error: 'Dispositivo no autorizado.' });
     const result = await pool.query(
-      `UPDATE device_commands SET status='PROCESSING'
-       WHERE id=$1 AND device_id=$2 AND status='SENT'
-       RETURNING id, action, payload`,
+      `UPDATE device_commands c SET status='PROCESSING'
+       WHERE c.id=$1 AND c.device_id=$2 AND c.status='SENT'
+         AND (
+           c.action NOT IN ('LOCK_DEVICE','UNLOCK_DEVICE')
+           OR c.command_version = (
+             SELECT MAX(latest.command_version) FROM device_commands latest
+             WHERE latest.device_id=c.device_id
+               AND latest.action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
+               AND latest.status IN ('SENT','PROCESSING')
+           )
+         )
+       RETURNING c.id, c.action, c.payload, c.command_version`,
       [commandId, deviceId]
     );
-    if (!result.rowCount) return res.status(404).json({ error: 'Orden no disponible.' });
+    if (!result.rowCount) return res.status(404).json({ error: 'Orden no disponible o reemplazada por una orden más reciente.' });
     res.json({
       commandId: result.rows[0].id,
       action: result.rows[0].action,
+      commandVersion: Number(result.rows[0].command_version),
       authorization: result.rows[0].payload?.authorization || null
     });
   } catch (e) { next(e); }
@@ -743,7 +778,7 @@ app.post('/api/device/commands/ack', async (req, res, next) => {
 
     // Serialize ACK retries. Command status and every resulting side effect commit together.
     const command = await client.query(
-      'SELECT action, status, result FROM device_commands WHERE id=$1 AND device_id=$2 FOR UPDATE',
+      'SELECT action, status, result, command_version FROM device_commands WHERE id=$1 AND device_id=$2 FOR UPDATE',
       [commandId, deviceId]
     );
     if (!command.rowCount) {
@@ -764,6 +799,24 @@ app.post('/api/device/commands/ack', async (req, res, next) => {
     }
 
     const action = command.rows[0].action;
+    if (action === 'LOCK_DEVICE' || action === 'UNLOCK_DEVICE') {
+      const latest = await client.query(
+        `SELECT id FROM device_commands
+         WHERE device_id=$1 AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
+           AND status IN ('SENT','PROCESSING')
+         ORDER BY command_version DESC LIMIT 1`,
+        [deviceId]
+      );
+      if (!latest.rowCount || latest.rows[0].id !== commandId) {
+        await client.query(
+          "UPDATE device_commands SET status='SUPERSEDED', completed_at=$1, result='ACK_IGNORED_OLDER_COMMAND' WHERE id=$2 AND status='PROCESSING'",
+          [now(), commandId]
+        );
+        await client.query('COMMIT');
+        client.release();
+        return res.status(409).json({ error: 'ACK ignorado: existe una orden más reciente para este equipo.', superseded: true });
+      }
+    }
     // Validate unlock preconditions before finalizing the command. Any later error rolls
     // the entire transaction back, leaving PROCESSING so the device can safely retry.
     if (ok && action === 'UNLOCK_DEVICE') {
@@ -1470,6 +1523,40 @@ app.put('/api/admin/devices/:id/imei', admin, async (req, res, next) => {
   }
 });
 
+async function enqueueLatestDeviceCommand(deviceId, action) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // Serialize lock/unlock replacement and ACK processing for this device.
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [String(deviceId)]);
+    await client.query(
+      `UPDATE device_commands
+       SET status='SUPERSEDED', completed_at=$1, result='REPLACED_BY_NEWER_COMMAND'
+       WHERE device_id=$2 AND action IN ('LOCK_DEVICE','UNLOCK_DEVICE')
+         AND status IN ('SENT','PROCESSING')`,
+      [now(), deviceId]
+    );
+    const versionResult = await client.query(
+      'SELECT COALESCE(MAX(command_version),0)+1 AS next_version FROM device_commands WHERE device_id=$1',
+      [deviceId]
+    );
+    const commandId = id();
+    const commandVersion = Number(versionResult.rows[0].next_version);
+    const createdAt = now();
+    await client.query(
+      "INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at,command_version) VALUES($1,$2,$3,'SENT',$4,$4,$5)",
+      [commandId, deviceId, action, createdAt, commandVersion]
+    );
+    await client.query('COMMIT');
+    return { commandId, commandVersion };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 app.post('/api/admin/devices/:id/lock', admin, async (req, res, next) => {
   try {
     const found = await pool.query(
@@ -1481,32 +1568,28 @@ app.post('/api/admin/devices/:id/lock', admin, async (req, res, next) => {
     if (!['ACTIVE', 'PAYMENT_DUE'].includes(device.status)) {
       return res.status(409).json({ error: 'El equipo no está en un estado que permita esta orden.' });
     }
-    const pendingCommand = await pool.query(
-      `SELECT id FROM device_commands
-       WHERE device_id=$1
-         AND status IN ('SENT','PROCESSING')
-       LIMIT 1`,
-      [device.id]
-    );
-    if (pendingCommand.rowCount) {
-      return res.status(409).json({ error: 'Ya existe una orden de bloqueo o liberación pendiente. Espera la confirmación del equipo antes de enviar otra.' });
-    }
     if (!device.fcm_token) {
+      const pendingCommand = await pool.query(
+        `SELECT id FROM device_commands
+         WHERE device_id=$1 AND status IN ('SENT','PROCESSING')
+         LIMIT 1`,
+        [device.id]
+      );
+      if (pendingCommand.rowCount) {
+        return res.status(409).json({ error: 'Ya existe una orden pendiente; se requiere token FCM para sustituirla con una orden nueva.' });
+      }
       return res.status(409).json({ error: 'El equipo todavía no ha registrado su token FCM. Abre la aplicación y sincroniza.' });
     }
     if (!firebaseMessaging) {
       return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado en el servidor.' });
     }
 
-    const commandId = id();
-    await pool.query(
-      "INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at) VALUES($1,$2,'LOCK_DEVICE','SENT',$3,$3)",
-      [commandId, device.id, now()]
-    );
+    const queued = await enqueueLatestDeviceCommand(device.id, 'LOCK_DEVICE');
+    const { commandId, commandVersion } = queued;
     try {
       await firebaseMessaging.send({
         token: device.fcm_token,
-        data: { commandId, deviceId: device.id, action: 'LOCK_DEVICE' },
+        data: { commandId, commandVersion: String(commandVersion), deviceId: device.id, action: 'LOCK_DEVICE' },
         android: { priority: 'high' }
       });
       await audit('DEVICE_LOCK_COMMAND_SENT', 'device', device.id, commandId);
@@ -1534,6 +1617,15 @@ app.post('/api/admin/devices/:id/unlock', admin, async (req, res, next) => {
       return res.status(409).json({ error: 'Solo se puede liberar un equipo cuyo estado confirmado sea LOCKED.' });
     }
     if (!device.fcm_token) {
+      const pendingCommand = await pool.query(
+        `SELECT id FROM device_commands
+         WHERE device_id=$1 AND status IN ('SENT','PROCESSING')
+         LIMIT 1`,
+        [device.id]
+      );
+      if (pendingCommand.rowCount) {
+        return res.status(409).json({ error: 'Ya existe una orden pendiente; se requiere token FCM para sustituirla con una orden nueva.' });
+      }
       return res.status(409).json({ error: 'El equipo todavía no ha registrado su token FCM.' });
     }
 
@@ -1559,29 +1651,16 @@ app.post('/api/admin/devices/:id/unlock', admin, async (req, res, next) => {
       return res.status(409).json({ error: 'No existe un bloqueo remoto confirmado vigente para este equipo.' });
     }
 
-    const pendingCommand = await pool.query(
-      `SELECT id FROM device_commands
-       WHERE device_id=$1
-         AND status IN ('SENT','PROCESSING')
-       LIMIT 1`,
-      [device.id]
-    );
-    if (pendingCommand.rowCount) {
-      return res.status(409).json({ error: 'Ya existe una orden de bloqueo o liberación pendiente para este equipo.' });
-    }
     if (!firebaseMessaging) {
       return res.status(503).json({ error: 'Firebase Cloud Messaging no está configurado en el servidor.' });
     }
 
-    const commandId = id();
-    await pool.query(
-      "INSERT INTO device_commands(id,device_id,action,status,created_at,sent_at) VALUES($1,$2,'UNLOCK_DEVICE','SENT',$3,$3)",
-      [commandId, device.id, now()]
-    );
+    const queued = await enqueueLatestDeviceCommand(device.id, 'UNLOCK_DEVICE');
+    const { commandId, commandVersion } = queued;
     try {
       await firebaseMessaging.send({
         token: device.fcm_token,
-        data: { commandId, deviceId: device.id, action: 'UNLOCK_DEVICE' },
+        data: { commandId, commandVersion: String(commandVersion), deviceId: device.id, action: 'UNLOCK_DEVICE' },
         android: { priority: 'high' }
       });
       await audit('DEVICE_UNLOCK_COMMAND_SENT', 'device', device.id, commandId);
