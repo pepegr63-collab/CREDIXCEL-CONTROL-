@@ -44,6 +44,7 @@ on:
       - feature/1.4.10-restricted-connectivity
       - feature/offline-manual-unlock
       - integration/efrp-locktask-r11-restored-r1
+      - integration/efrp-command-version-r1
       - feature/offline-unlock-hardening-r1
       - feature/offline-unlock-production-key-r5
       - feature/offline-unlock-six-digit-r8
@@ -735,6 +736,14 @@ jobs:
           grep -q 'processServerCommand' "$SERVICE"
           grep -q 'Command claim failed' "$SERVICE"
           grep -q 'enabled = hasCredentials && !busy && configUnlocked' "$MAIN"
+          API="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/network/Api.kt"
+          PREFS="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/data/Prefs.kt"
+          grep -q 'val commandVersion: Long' "$API"
+          grep -q 'pending_command_version' "$PREFS"
+          grep -q 'isPendingCommandCurrent' "$PREFS"
+          grep -q 'STALE_COMMAND_VERSION' "$SERVICE"
+          grep -q 'COMMAND_SUPERSEDED_BEFORE_ACK' "$MAIN"
+          grep -q 'commandVersion: String(commandVersion)' server.js
 
       - name: Export combined Android source review snapshot
         if: success()
