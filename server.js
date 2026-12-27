@@ -1569,6 +1569,15 @@ app.post('/api/admin/devices/:id/lock', admin, async (req, res, next) => {
       return res.status(409).json({ error: 'El equipo no está en un estado que permita esta orden.' });
     }
     if (!device.fcm_token) {
+      const pendingCommand = await pool.query(
+        `SELECT id FROM device_commands
+         WHERE device_id=$1 AND status IN ('SENT','PROCESSING')
+         LIMIT 1`,
+        [device.id]
+      );
+      if (pendingCommand.rowCount) {
+        return res.status(409).json({ error: 'Ya existe una orden pendiente; se requiere token FCM para sustituirla con una orden nueva.' });
+      }
       return res.status(409).json({ error: 'El equipo todavía no ha registrado su token FCM. Abre la aplicación y sincroniza.' });
     }
     if (!firebaseMessaging) {
@@ -1608,6 +1617,15 @@ app.post('/api/admin/devices/:id/unlock', admin, async (req, res, next) => {
       return res.status(409).json({ error: 'Solo se puede liberar un equipo cuyo estado confirmado sea LOCKED.' });
     }
     if (!device.fcm_token) {
+      const pendingCommand = await pool.query(
+        `SELECT id FROM device_commands
+         WHERE device_id=$1 AND status IN ('SENT','PROCESSING')
+         LIMIT 1`,
+        [device.id]
+      );
+      if (pendingCommand.rowCount) {
+        return res.status(409).json({ error: 'Ya existe una orden pendiente; se requiere token FCM para sustituirla con una orden nueva.' });
+      }
       return res.status(409).json({ error: 'El equipo todavía no ha registrado su token FCM.' });
     }
 
