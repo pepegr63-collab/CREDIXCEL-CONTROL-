@@ -721,6 +721,7 @@ jobs:
           set -euo pipefail
           python3 scripts/prepare_efrp_android_wiring.py
           python3 scripts/restore_config_password_guard.py "$PROJECT_DIR"
+          python3 scripts/command-version-protocol-r1.py "$PROJECT_DIR"
           python3 scripts/inspect_efrp_android_wiring.py
           python3 scripts/dump_efrp_android_sources.py
           MAIN="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
