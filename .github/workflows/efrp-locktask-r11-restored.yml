@@ -43,6 +43,7 @@ on:
       - fix/1.4.9-boot-fast-lock-r17
       - feature/1.4.10-restricted-connectivity
       - feature/offline-manual-unlock
+      - integration/efrp-locktask-r11-restored-r1
       - feature/offline-unlock-hardening-r1
       - feature/offline-unlock-production-key-r5
       - feature/offline-unlock-six-digit-r8
@@ -786,6 +787,11 @@ jobs:
         run: |
           node --check server.js
           node --check "$PROJECT_DIR/server/src/server.js"
+          grep -q 'command_version BIGINT' server.js
+          grep -q 'pg_advisory_xact_lock(hashtext' server.js
+          grep -q "status='SUPERSEDED'" server.js
+          grep -q 'ACK_IGNORED_OLDER_COMMAND' server.js
+          grep -q 'command_version DESC' server.js
           grep -q 'androidId: boundAndroidId' server.js
           grep -q 'registeredAndroidId' server.js
           grep -q 'DEVICE_OFFLINE_UNLOCK_ANDROID_ID_MISMATCH' server.js
