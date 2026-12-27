@@ -58,18 +58,18 @@ if "import android.content.pm.PackageManager" not in main:
     main = main.replace("import android.content.ComponentName", "import android.content.ComponentName\nimport android.content.pm.PackageManager", 1)
 
 startup_anchor = "        prefs = Prefs(this)"
-if "EFRP_HIDE_EXISTING_ENROLLMENT" not in main:
+if "CREDIXCEL_LAUNCHER_VISIBLE_STARTUP" not in main:
     if startup_anchor not in main:
         raise SystemExit("EFRP_WIRING_FAIL: no se encontró inicialización real de Prefs")
     startup = """        prefs = Prefs(this)
-        // EFRP_HIDE_EXISTING_ENROLLMENT: hide only the drawer alias on already-enrolled devices.
-        if (!prefs.deviceId.isNullOrBlank() && !prefs.token.isNullOrBlank()) {
+        // CREDIXCEL_LAUNCHER_VISIBLE_STARTUP: keep the app available in the launcher after enrollment.
+        runCatching {
             packageManager.setComponentEnabledSetting(
                 ComponentName(packageName, "$packageName.LauncherAlias"),
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                 PackageManager.DONT_KILL_APP
             )
-        }"""
+        }.onFailure { Log.e("CREDIXCEL_LAUNCHER", "Could not enable launcher alias", it) }"""
     main = main.replace(startup_anchor, startup, 1)
 
 if "EFRP_SERVER_POLICY_APPLIED" not in main:
@@ -124,9 +124,10 @@ if "EFRP_ENROLLMENT_POLICY_APPLIED" not in main:
                                         Log.w("CREDIXCEL_EFRP", "EFRP enrollment apply failed", efrpError)
                                         info = "Enrolamiento confirmado; EFRP pendiente de sincronización."
                                     }
+                                    // Keep the launcher icon visible after enrollment; admin UI remains password-gated.
                                     packageManager.setComponentEnabledSetting(
                                         ComponentName(packageName, "$packageName.LauncherAlias"),
-                                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                                         PackageManager.DONT_KILL_APP
                                     )"""
     main = main.replace(enroll_anchor, enroll_code, 1)
@@ -142,6 +143,55 @@ launcher = None if app is None else next(
 if launcher is None:
     raise SystemExit("EFRP_WIRING_FAIL: no existe LauncherAlias en el manifest r11")
 
+# Explicitly restore the launcher alias in the manifest and on every package update.
+launcher.set("{http://schemas.android.com/apk/res/android}enabled", "true")
+application = tree.getroot().find("application")
+receiver_name = ".LauncherVisibilityReceiver"
+receiver = next(
+    (x for x in application.findall("receiver")
+     if x.get(ns + "name") in (receiver_name, "com.credixcel.control.LauncherVisibilityReceiver")),
+    None,
+)
+if receiver is None:
+    receiver = ET.SubElement(application, "receiver", {
+        ns + "name": receiver_name,
+        ns + "enabled": "true",
+        ns + "exported": "false",
+    })
+intent_filter = next((x for x in receiver.findall("intent-filter") for a in x.findall("action")
+                      if a.get(ns + "name") == "android.intent.action.MY_PACKAGE_REPLACED"), None)
+if intent_filter is None:
+    intent_filter = ET.SubElement(receiver, "intent-filter")
+    ET.SubElement(intent_filter, "action", {ns + "name": "android.intent.action.MY_PACKAGE_REPLACED"})
+
+receiver_path = base / "LauncherVisibilityReceiver.kt"
+receiver_source = """package com.credixcel.control
+
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.util.Log
+
+/** Re-enables the app-drawer entry after an APK update if an older build hid it. */
+class LauncherVisibilityReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        runCatching {
+            context.packageManager.setComponentEnabledSetting(
+                ComponentName(context.packageName, "${context.packageName}.LauncherAlias"),
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP
+            )
+        }.onFailure { Log.e("CREDIXCEL_LAUNCHER", "Could not restore launcher alias after update", it) }
+    }
+}
+"""
+receiver_path.write_text(receiver_source, encoding="utf-8")
+ET.indent(tree, space="    ")
+tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+
 api_path.write_text(api, encoding="utf-8")
 main_path.write_text(main, encoding="utf-8")
 
@@ -151,7 +201,10 @@ checks = {
     "retrofit_endpoint": 'suspend fun efrpConfig(@Body body: EfrpConfigRequest): EfrpConfigResponse' in api,
     "sync_efrp_call": "EFRP_SERVER_POLICY_APPLIED" in main and "buildApi(server).efrpConfig(EfrpConfigRequest(id, token, androidId))" in main,
     "enrollment_efrp_call": "EFRP_ENROLLMENT_POLICY_APPLIED" in main and "EfrpConfigRequest(response.deviceId, response.deviceToken, androidId)" in main,
-    "launcher_alias_disabled": "COMPONENT_ENABLED_STATE_DISABLED" in main and "EFRP_HIDE_EXISTING_ENROLLMENT" in main,
+    "launcher_alias_enabled_at_startup": "CREDIXCEL_LAUNCHER_VISIBLE_STARTUP" in main and "COMPONENT_ENABLED_STATE_ENABLED" in main,
+    "launcher_alias_enabled_after_enrollment": "Keep the launcher icon visible after enrollment" in main and "COMPONENT_ENABLED_STATE_ENABLED" in main,
+    "launcher_alias_enabled_in_manifest": launcher.get(ns + "enabled") == "true",
+    "launcher_restored_after_update": "LauncherVisibilityReceiver" in receiver_source and "android.intent.action.MY_PACKAGE_REPLACED" in ET.tostring(receiver, encoding="unicode"),
     "sync_password_gated": "enabled = hasCredentials && !busy && configUnlocked," in main,
     "locktask_source_untouched": "activateKiosk()" in main and "releaseKiosk()" in main,
     "android_id_binding": "Settings.Secure.ANDROID_ID" in main,
