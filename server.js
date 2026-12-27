@@ -260,7 +260,7 @@ async function initDb() {
     CREATE INDEX IF NOT EXISTS device_commands_latest_idx
       ON device_commands(device_id, command_version DESC);
     CREATE OR REPLACE FUNCTION credixcel_assign_device_command_version()
-    RETURNS trigger LANGUAGE plpgsql AS $
+    RETURNS trigger LANGUAGE plpgsql AS $credixcel$
     BEGIN
       IF NEW.command_version IS NULL THEN
         PERFORM pg_advisory_xact_lock(hashtext(NEW.device_id));
@@ -270,7 +270,7 @@ async function initDb() {
       END IF;
       RETURN NEW;
     END;
-    $;
+    $credixcel$;
     DROP TRIGGER IF EXISTS credixcel_device_command_version ON device_commands;
     CREATE TRIGGER credixcel_device_command_version
       BEFORE INSERT ON device_commands
