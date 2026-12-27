@@ -731,6 +731,9 @@ app.post('/api/device/commands/ack', async (req, res, next) => {
     const finalStatus = ok ? 'EXECUTED' : 'FAILED';
     const safeResult = String(result).slice(0, 500);
     await client.query('BEGIN');
+    // Share the enqueue lock so a newer command cannot be inserted between the
+    // latest-command check and this ACK's device-state update.
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [String(deviceId)]);
 
     // Serialize ACK retries. Command status and every resulting side effect commit together.
     const command = await client.query(
