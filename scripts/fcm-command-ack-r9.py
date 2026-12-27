@@ -134,6 +134,8 @@ replacement = r'''    /** Claim commands, dispatch UI-bound actions, and report 
                             val launched = launchCommandActivity(claimed.action, prefs)
                             sendBroadcast(Intent(ACTION_CREDIXCEL_COMMAND_PENDING).setPackage(packageName))
                             showCommandNotification(claimed.action, launched)
+                            // terminal ACK is deferred until Android state verification.
+                            Log.i("CREDIXCEL-FCM", "Command dispatched to MainActivity; terminal ACK is deferred until Android state verification; version=" + claimed.commandVersion + "; commandId=" + commandId)
                             Log.i("CREDIXCEL-FCM", "Versioned command dispatched; version=" + claimed.commandVersion + "; commandId=" + commandId)
                         }
                     }
