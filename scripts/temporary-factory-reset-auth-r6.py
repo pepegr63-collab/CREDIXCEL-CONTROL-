@@ -132,7 +132,11 @@ object FactoryResetAuthorization {
                 DeviceActions.ensureFactoryResetBlocked(context, "RESET_AUTH_PERSISTENCE_FAILED")
                 return false to "RESET_AUTH_PERSISTENCE_FAILED"
             }
-            scheduleExpiry(context, expiresAt)
+            if (!scheduleExpiry(context, expiresAt)) {
+                DeviceActions.ensureFactoryResetBlocked(context, "RESET_AUTH_SCHEDULING_FAILED")
+                prefs.edit().remove(KEY_EXPIRES).remove("last_command_id").commit()
+                return false to "RESET_AUTH_SCHEDULING_FAILED"
+            }
             Log.i(TAG, "temporary factory-reset permission enabled until=$expiresAt commandId=$expectedCommandId")
             true to "FACTORY_RESET_PERMISSION_ENABLED_UNTIL_$expiresAt"
         } catch (error: Exception) {
@@ -150,7 +154,7 @@ object FactoryResetAuthorization {
 
     fun revokeOnBoot(context: Context, reason: String): Boolean {
         runCatching { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_EXPIRES).remove("last_command_id").commit() }
-        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+        runCatching { WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME) }
         return DeviceActions.ensureFactoryResetBlocked(context, reason)
     }
 
@@ -159,10 +163,7 @@ object FactoryResetAuthorization {
         val expiresAt = prefs.getLong(KEY_EXPIRES, 0L)
         if (expiresAt <= 0L) return DeviceActions.ensureFactoryResetBlocked(context, reason)
         val remaining = expiresAt - System.currentTimeMillis()
-        if (remaining > 0L) {
-            scheduleExpiry(context, expiresAt)
-            return false
-        }
+        if (remaining > 0L) return false
         val blocked = DeviceActions.ensureFactoryResetBlocked(context, reason)
         if (blocked) {
             prefs.edit().remove(KEY_EXPIRES).remove("last_command_id").commit()
@@ -171,12 +172,16 @@ object FactoryResetAuthorization {
         return blocked
     }
 
-    private fun scheduleExpiry(context: Context, expiresAt: Long) {
+    private fun scheduleExpiry(context: Context, expiresAt: Long): Boolean = runCatching {
         val delay = (expiresAt - System.currentTimeMillis()).coerceAtLeast(1L)
         val request = OneTimeWorkRequestBuilder<FactoryResetAuthorizationExpiryWorker>()
             .setInitialDelay(delay, TimeUnit.MILLISECONDS)
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+        true
+    }.getOrElse {
+        Log.e(TAG, "could not schedule temporary permission expiry", it)
+        false
     }
 }
 
@@ -192,13 +197,11 @@ helper_path.write_text(helper, encoding="utf-8")
 # Resume may keep the permission only until its signed expiry; boot always revokes it.
 main = main_path.read_text(encoding="utf-8")
 main_old = 'DeviceActions.ensureFactoryResetBlocked(this, "MAIN_ON_RESUME")'
-main_new = 'FactoryResetAuthorization.enforceOnResume(this, "MAIN_ON_RESUME")'
+main_new = 'com.credixcel.control.device.FactoryResetAuthorization.enforceOnResume(this, "MAIN_ON_RESUME")'
 if main.count(main_old) == 1:
     main = main.replace(main_old, main_new, 1)
 elif main_new not in main:
     raise SystemExit("Could not locate the factory-reset resume guard.")
-if "import com.credixcel.control.device.FactoryResetAuthorization" not in main:
-    main = main.replace("import com.credixcel.control.device.DeviceActions", "import com.credixcel.control.device.DeviceActions\nimport com.credixcel.control.device.FactoryResetAuthorization", 1)
 
 boot = boot_path.read_text(encoding="utf-8")
 boot_old = 'com.credixcel.control.device.DeviceActions.ensureFactoryResetBlocked(context, "BOOT:$action")'
