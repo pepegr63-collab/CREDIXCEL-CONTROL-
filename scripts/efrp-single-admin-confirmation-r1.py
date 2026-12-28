@@ -39,7 +39,7 @@ data class EfrpConfigResponse(
 '''
 replace_once(api, dto, dto + '''
 @Serializable
-data class EfrpPolicyAckRequest(
+data class com.credixcel.control.network.EfrpPolicyAckRequest(
     val deviceId: String,
     val deviceToken: String,
     val androidId: String,
@@ -73,7 +73,7 @@ replace_once(main,
 '''                                        if (policy.configured && policy.enabled) {
                                             val applied = DeviceActions.applyFrpPolicy(this@MainActivity, true, policy.accounts)
                                             val ack = buildApi(server).efrpPolicyAck(
-                                                EfrpPolicyAckRequest(response.deviceId, response.deviceToken, androidId,
+                                                com.credixcel.control.network.EfrpPolicyAckRequest(response.deviceId, response.deviceToken, androidId,
                                                     true, policy.accounts.size, applied)
                                             )
                                             info = if (applied && ack.accepted && ack.applied)
@@ -91,7 +91,7 @@ replace_once(main,
 '''                                        if (policy.configured && policy.enabled) {
                                             val applied = DeviceActions.applyFrpPolicy(this@MainActivity, true, policy.accounts)
                                             val ack = buildApi(server).efrpPolicyAck(
-                                                EfrpPolicyAckRequest(id, token, androidId, true, policy.accounts.size, applied)
+                                                com.credixcel.control.network.EfrpPolicyAckRequest(id, token, androidId, true, policy.accounts.size, applied)
                                             )
                                             if (applied && ack.accepted && ack.applied)
                                                 info = "EFRP_SERVER_POLICY_APPLIED: una cuenta administrativa confirmada por Android."
