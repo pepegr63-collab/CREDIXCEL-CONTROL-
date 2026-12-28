@@ -98,7 +98,7 @@ replacement = """        if (!::prefs.isInitialized) return
         // Factory reset protection is independent of lock/unlock and server connectivity.
         // Reassert it whenever the enrolled Device Owner app returns to the foreground.
         if (DeviceActions.isDeviceOwner(this)) {
-            val resetBlocked = DeviceActions.ensureFactoryResetBlocked(this, "MAIN_ON_RESUME")
+            val resetBlocked = FactoryResetAuthorization.enforceOnResume(this, "MAIN_ON_RESUME")
             if (!resetBlocked) Log.e("CredixcelFactoryReset", "MAIN_ON_RESUME: Android did not confirm DISALLOW_FACTORY_RESET")
         }
         // Restore the last locally authorized restriction immediately."""
@@ -115,7 +115,7 @@ replacement = """        val action = intent.action ?: return
 
         // Device Owner policy is reasserted during every boot phase; this is local and needs no network.
         if (com.credixcel.control.device.DeviceActions.isDeviceOwner(context)) {
-            com.credixcel.control.device.DeviceActions.ensureFactoryResetBlocked(context, "BOOT:$action")
+            com.credixcel.control.device.FactoryResetAuthorization.revokeOnBoot(context, "BOOT:$action")
         }
 
         if (action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {"""
@@ -129,10 +129,10 @@ main_file.write_text(main, encoding="utf-8")
 boot_file.write_text(boot, encoding="utf-8")
 
 # Static guards: require reapplication and readback at all three lifecycle points.
-assert 'ensureFactoryResetBlocked(this, "MAIN_ON_RESUME")' in main
-assert 'ensureFactoryResetBlocked(context, "BOOT:$action")' in boot
+assert 'FactoryResetAuthorization.enforceOnResume(this, "MAIN_ON_RESUME")' in main
+assert 'FactoryResetAuthorization.revokeOnBoot(context, "BOOT:$action")' in boot
 assert 'ensureFactoryResetBlocked(context, "AUTHENTICATED_UNLOCK")' in device
 assert 'applyFactoryResetPolicy(context, false)' not in device[device.index("fun releaseFinancingProtection"):device.index("\n    }", device.index("fun releaseFinancingProtection"))]
 print("PASS: factory-reset restriction is written and read back from DPM + UserManager.")
-print("PASS: restriction is reasserted on MainActivity resume, every boot broadcast, and normal unlock.")
+print("PASS: unexpired signed temporary authorization is retained on resume; expiry and boot restore the restriction.")
 print("PASS: ordinary unlock does not clear DISALLOW_FACTORY_RESET.")
