@@ -555,10 +555,20 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       actionsTitle.textContent = 'Control remoto CREDIXCEL';
 
       const lockButton = document.createElement('button');
-      lockButton.textContent = 'Enviar bloqueo CREDIXCEL';
-      lockButton.disabled = !d.fcm_registered || Boolean(pendingAction) || !['ACTIVE','PAYMENT_DUE'].includes(d.status);
+      const retryingPendingLock = pendingAction === 'LOCK_DEVICE';
+      lockButton.textContent = retryingPendingLock
+        ? 'Reintentar bloqueo CREDIXCEL'
+        : 'Enviar bloqueo CREDIXCEL';
+      // A pending LOCK can be replaced safely by the backend's versioned enqueue
+      // path. Other pending actions remain mutually exclusive.
+      lockButton.disabled = !d.fcm_registered ||
+        (Boolean(pendingAction) && !retryingPendingLock) ||
+        !['ACTIVE','PAYMENT_DUE'].includes(d.status);
       lockButton.onclick = async () => {
-        if (!confirm('Enviar LOCK al equipo ' + (d.device_name || d.id) + '? La pantalla administrativa CREDIXCEL se activará cuando Android permita procesar la orden. Si la app está en segundo plano, puede ser necesario tocar la notificación en el equipo.')) return;
+        const confirmation = retryingPendingLock
+          ? 'La orden de bloqueo anterior sigue pendiente y no tiene confirmación final. Enviar otra orden la sustituirá por una versión nueva; la anterior quedará obsoleta. El equipo solo se marcará LOCKED cuando Android confirme la ejecución. ¿Reintentar?'
+          : 'Enviar LOCK al equipo ' + (d.device_name || d.id) + '? La pantalla administrativa CREDIXCEL se activará cuando Android permita procesar la orden. Si la app está en segundo plano, puede ser necesario tocar la notificación en el equipo. ¿Continuar?';
+        if (!confirm(confirmation)) return;
         lockButton.disabled = true;
         try {
           const result = await api('/api/admin/devices/' + encodeURIComponent(d.id) + '/lock', {
@@ -631,8 +641,8 @@ async function loadDevices({ silent = false, refreshContractOptions = true } = {
       lockStatusNote.setAttribute('aria-live', 'polite');
       lockStatusNote.textContent = pendingAction === 'LOCK_DEVICE'
         ? (d.pending_command_status === 'PROCESSING'
-          ? 'Bloqueo recibido por el equipo y en proceso. Esperando confirmación.'
-          : 'Bloqueo enviado. El equipo se bloqueará cuando recupere conexión a internet y confirme la orden. No es necesario enviarlo otra vez.')
+          ? 'La orden anterior sigue en PROCESSING sin confirmación final. Puedes reintentar: se sustituirá por una nueva versión y se esperará el ACK de Android.'
+          : 'La orden anterior sigue pendiente de confirmación. Puedes reintentar para sustituirla por una nueva versión.')
         : d.status === 'LOCKED'
           ? 'Bloqueo confirmado por el equipo.'
           : !d.fcm_registered
