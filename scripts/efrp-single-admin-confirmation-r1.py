@@ -39,7 +39,7 @@ data class EfrpConfigResponse(
 '''
 replace_once(api, dto, dto + '''
 @Serializable
-data class com.credixcel.control.network.EfrpPolicyAckRequest(
+data class EfrpPolicyAckRequest(
     val deviceId: String,
     val deviceToken: String,
     val androidId: String,
