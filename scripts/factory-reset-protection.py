@@ -98,7 +98,7 @@ replacement = """        if (!::prefs.isInitialized) return
         // Factory reset protection is independent of lock/unlock and server connectivity.
         // Reassert it whenever the enrolled Device Owner app returns to the foreground.
         if (DeviceActions.isDeviceOwner(this)) {
-            val resetBlocked = FactoryResetAuthorization.enforceOnResume(this, "MAIN_ON_RESUME")
+            val resetBlocked = com.credixcel.control.device.FactoryResetAuthorization.enforceOnResume(this, "MAIN_ON_RESUME")
             if (!resetBlocked) Log.e("CredixcelFactoryReset", "MAIN_ON_RESUME: Android did not confirm DISALLOW_FACTORY_RESET")
         }
         // Restore the last locally authorized restriction immediately."""
@@ -129,7 +129,7 @@ main_file.write_text(main, encoding="utf-8")
 boot_file.write_text(boot, encoding="utf-8")
 
 # Static guards: require reapplication and readback at all three lifecycle points.
-assert 'FactoryResetAuthorization.enforceOnResume(this, "MAIN_ON_RESUME")' in main
+assert 'com.credixcel.control.device.FactoryResetAuthorization.enforceOnResume(this, "MAIN_ON_RESUME")' in main
 assert 'FactoryResetAuthorization.revokeOnBoot(context, "BOOT:$action")' in boot
 assert 'ensureFactoryResetBlocked(context, "AUTHENTICATED_UNLOCK")' in device
 assert 'applyFactoryResetPolicy(context, false)' not in device[device.index("fun releaseFinancingProtection"):device.index("\n    }", device.index("fun releaseFinancingProtection"))]
