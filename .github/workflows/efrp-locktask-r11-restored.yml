@@ -45,6 +45,7 @@ on:
       - feature/offline-manual-unlock
       - integration/efrp-locktask-r11-restored-r1
       - integration/efrp-command-version-r1
+      - fix/temporary-factory-reset-auth-r6
       - feature/offline-unlock-hardening-r1
       - feature/offline-unlock-production-key-r5
       - feature/offline-unlock-six-digit-r8
@@ -67,6 +68,7 @@ on:
       - 'scripts/dump_efrp_android_sources.py'
       - '.github/workflows/efrp-locktask-r11-restored.yml'
       - 'scripts/factory-reset-protection.py'
+      - 'scripts/temporary-factory-reset-auth-r6.py'
       - 'scripts/fixed13-strict-kiosk.py'
       - 'scripts/fixed12-return-home-after-unlock.py'
       - 'scripts/fixed14-restore-system-home.py'
@@ -691,6 +693,7 @@ jobs:
           grep -q 'ensureFactoryResetBlocked(this, "MAIN_ON_RESUME")' "$MAIN"
           grep -q 'ensureFactoryResetBlocked(context, "BOOT:$action")' "$BOOT"
           SERVICE="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/messaging/CredixcelMessagingService.kt"
+          RESET="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/device/FactoryResetAuthorization.kt"
           grep -q 'Command claim failed' "$SERVICE"
           grep -q 'processServerCommand(prefs, pushedDeviceId, commandId, pushedAction)' "$SERVICE"
           grep -q 'Command dispatched to MainActivity' "$SERVICE"
@@ -723,6 +726,7 @@ jobs:
           python3 scripts/prepare_efrp_android_wiring.py
           python3 scripts/restore_config_password_guard.py "$PROJECT_DIR"
           python3 scripts/command-version-protocol-r1.py "$PROJECT_DIR"
+          python3 scripts/temporary-factory-reset-auth-r6.py "$PROJECT_DIR"
           python3 scripts/inspect_efrp_android_wiring.py
           python3 scripts/dump_efrp_android_sources.py
           MAIN="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/MainActivity.kt"
@@ -734,6 +738,13 @@ jobs:
           grep -q 'setLockTaskPackages' "$DEVICE"
           grep -q 'LOCK_TASK_MODE_LOCKED' "$MAIN"
           grep -q 'processServerCommand' "$SERVICE"
+          grep -q '"AUTHORIZE_FACTORY_RESET" -> {' "$SERVICE"
+          grep -q 'val authorization: String? = null' "$API"
+          grep -q 'Signature.getInstance("SHA256withRSA")' "$RESET"
+          grep -q 'expiresAt - issuedAt > MAX_WINDOW_MS' "$RESET"
+          grep -q 'RESET_AUTH_REPLAY_REJECTED' "$RESET"
+          grep -q 'FactoryResetAuthorizationExpiryWorker' "$RESET"
+          grep -q 'revokeOnBoot' "$RESET"
           grep -q 'Command claim failed' "$SERVICE"
           grep -q 'enabled = hasCredentials && !busy && configUnlocked' "$MAIN"
           API="$PROJECT_DIR/android/app/src/main/java/com/credixcel/control/network/Api.kt"
@@ -756,7 +767,7 @@ jobs:
           cp "$PROJECT_DIR/android/app/build.gradle.kts" "$OUT/"
           tar -czf "$RUNNER_TEMP/credixcel-efrp-locktask-source.tar.gz" -C "$OUT" .
 
-      - name: Set recovery release version (1.4.11-r11)
+      - name: Set recovery release version (1.4.13-r6 temporary reset authorization)
         shell: bash
         run: |
           set -euo pipefail
@@ -767,12 +778,12 @@ jobs:
           s = p.read_text()
           if "versionCode = 76" not in s or 'versionName = "1.4.11-offline-unlock-r9-fcm-ack"' not in s:
               raise SystemExit("Unexpected base version; refusing to overwrite")
-          s = s.replace("versionCode = 76", "versionCode = 104", 1)
-          s = s.replace('versionName = "1.4.11-offline-unlock-r9-fcm-ack"', 'versionName = "1.4.13-r5-visible-launcher-efrp"', 1)
+          s = s.replace("versionCode = 76", "versionCode = 105", 1)
+          s = s.replace('versionName = "1.4.11-offline-unlock-r9-fcm-ack"', 'versionName = "1.4.13-r6-temporary-reset-auth"', 1)
           p.write_text(s)
           PY
-          grep -q 'versionCode = 104' "$PROJECT_DIR/android/app/build.gradle.kts"
-          grep -q '1.4.13-r5-visible-launcher-efrp' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q 'versionCode = 105' "$PROJECT_DIR/android/app/build.gradle.kts"
+          grep -q '1.4.13-r6-temporary-reset-auth' "$PROJECT_DIR/android/app/build.gradle.kts"
       - name: Export generated Android source for lock-task review
         if: success()
         shell: bash
@@ -854,6 +865,6 @@ jobs:
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CREDIXCEL-Control-1.4.13-r5-visible-launcher-efrp
+          name: CREDIXCEL-Control-1.4.13-r6-temporary-reset-auth
           path: ${{ runner.temp }}/credixcel-source/**/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
