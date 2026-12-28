@@ -5,6 +5,7 @@ on:
     branches:
       - fix/confirmed-lock-contract-unlock
       - integration/production-factory-reset-panel-v2
+      - fix/efrp-single-admin-server-r1
     paths:
       - 'server.js'
       - 'public/index.html'
@@ -29,6 +30,13 @@ jobs:
           node-version: '22'
       - name: Check server JavaScript syntax
         run: node --check server.js
+      - name: Verify strict single-account EFRP and device acknowledgement contract
+        run: |
+          grep -q 'accountEntries.length !== 1' server.js
+          grep -q "app.post('/api/device/efrp/ack'" server.js
+          grep -q 'DEVICE_EFRP_POLICY_APPLIED' server.js
+          grep -q 'DEVICE_EFRP_POLICY_FAILED' server.js
+          ! grep -q 'accounts.length > 10' server.js
       - name: Check inline admin panel JavaScript syntax
         shell: bash
         run: |
